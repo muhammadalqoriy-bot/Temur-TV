@@ -10,6 +10,38 @@ import 'package:video_player/video_player.dart';
 const String supabaseUrl = 'https://txnopujjrihrxptstolo.supabase.co';
 const String supabaseKey = 'sb_publishable__iTh91eOVkFwS5J5j3k3kw_btpRE-ec';
 
+class TvCountry {
+  final String code;
+  final String name;
+  final String flag;
+
+  const TvCountry(this.code, this.name, this.flag);
+}
+
+const List<TvCountry> tvCountries = [
+  TvCountry('own', "O'z kanallarim", '⭐'),
+  TvCountry('uz', "O'zbekiston", '🇺🇿'),
+  TvCountry('ru', 'Rossiya', '🇷🇺'),
+  TvCountry('tr', 'Turkiya', '🇹🇷'),
+  TvCountry('kz', "Qozog'iston", '🇰🇿'),
+  TvCountry('tj', 'Tojikiston', '🇹🇯'),
+  TvCountry('kg', "Qirg'iziston", '🇰🇬'),
+  TvCountry('az', 'Ozarbayjon', '🇦🇿'),
+  TvCountry('us', 'AQSh', '🇺🇸'),
+  TvCountry('uk', 'Buyuk Britaniya', '🇬🇧'),
+  TvCountry('de', 'Germaniya', '🇩🇪'),
+  TvCountry('kr', 'Janubiy Koreya', '🇰🇷'),
+  TvCountry('jp', 'Yaponiya', '🇯🇵'),
+  TvCountry('fr', 'Fransiya', '🇫🇷'),
+  TvCountry('ae', 'BAA', '🇦🇪'),
+  TvCountry('in', 'Hindiston', '🇮🇳'),
+  TvCountry('sa', 'Saudiya', '🇸🇦'),
+  TvCountry('cn', 'Xitoy', '🇨🇳'),
+  TvCountry('br', 'Braziliya', '🇧🇷'),
+  TvCountry('it', 'Italiya', '🇮🇹'),
+  TvCountry('es', 'Ispaniya', '🇪🇸'),
+];
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const TemurTvApp());
@@ -148,6 +180,51 @@ Future<List<MediaItem>> fetchCatalog() async {
       .map((e) => MediaItem.fromJson(e as Map<String, dynamic>))
       .where((item) => item.streamUrl.isNotEmpty)
       .toList();
+}
+
+Future<List<MediaItem>> fetchCountryChannels(String countryCode) async {
+  final uri = Uri.parse('https://iptv-org.github.io/iptv/countries/$countryCode.m3u');
+  final res = await http.get(uri).timeout(const Duration(seconds: 20));
+  if (res.statusCode != 200) {
+    throw Exception('Kanal ro\'yxati topilmadi (${res.statusCode})');
+  }
+  final content = utf8.decode(res.bodyBytes, allowMalformed: true);
+  final lines = const LineSplitter().convert(content);
+  final logoRegex = RegExp(r'tvg-logo="([^"]*)"');
+  final List<MediaItem> result = [];
+
+  String pendingName = '';
+  String pendingLogo = '';
+
+  for (final raw in lines) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    if (line.startsWith('#EXTINF')) {
+      final commaIdx = line.lastIndexOf(',');
+      pendingName = commaIdx >= 0 ? line.substring(commaIdx + 1).trim() : 'TV Kanal';
+      final match = logoRegex.firstMatch(line);
+      pendingLogo = match != null ? (match.group(1) ?? '').trim() : '';
+    } else if (!line.startsWith('#') &&
+        (line.startsWith('http://') || line.startsWith('https://'))) {
+      if (pendingName.isNotEmpty) {
+        result.add(MediaItem(
+          id: 'tv_${countryCode}_${result.length}',
+          title: pendingName,
+          category: 'Jonli TV',
+          year: 'LIVE',
+          rating: countryCode.toUpperCase(),
+          quality: 'HLS',
+          description: '',
+          streamUrl: line,
+          posterUrl: pendingLogo,
+          isLive: true,
+        ));
+      }
+      pendingName = '';
+      pendingLogo = '';
+    }
+  }
+  return result;
 }
 
 String formatDuration(Duration d) {
@@ -305,13 +382,10 @@ class _MainShellState extends State<MainShell> {
       );
     }
     if (_tabIndex == 3) {
-      final tv = _items.where((e) => e.isLive || e.category == 'Jonli TV').toList();
-      return GridTab(
-        title: 'Jonli TV',
-        items: tv,
-        isLiveGrid: true,
-        onRefresh: _loadData,
-        onOpen: _openPlayer,
+      final ownTv = _items.where((e) => e.isLive || e.category == 'Jonli TV').toList();
+      return CountryTvTab(
+        ownChannels: ownTv,
+        onPlay: _openPlayer,
       );
     }
     if (_tabIndex == 4) {
@@ -380,7 +454,6 @@ class _MainShellState extends State<MainShell> {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 110),
           children: [
-            // 1. Markazdagi TEMUR.TV logotipi
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
               child: Row(
@@ -411,8 +484,6 @@ class _MainShellState extends State<MainShell> {
                 ],
               ),
             ),
-
-            // 2. Gradient halqali Stories qatori
             SizedBox(
               height: 108,
               child: ListView.separated(
@@ -487,10 +558,7 @@ class _MainShellState extends State<MainShell> {
                 },
               ),
             ),
-
             const SizedBox(height: 10),
-
-            // 3. Keng banner + ostida nom paneli
             TvFocusable(
               borderRadius: 0,
               onPressed: () => featured.isLive ? _openPlayer(featured) : _openDetails(featured),
@@ -535,8 +603,6 @@ class _MainShellState extends State<MainShell> {
                 ],
               ),
             ),
-
-            // 4. "Davom eting" — faqat oxirigacha ko'rib tugatilmagan filmlar
             if (continueItems.isNotEmpty) ...[
               const SizedBox(height: 20),
               const Padding(
@@ -655,8 +721,6 @@ class _MainShellState extends State<MainShell> {
                 ),
               ),
             ],
-
-            // 5. Premyera banner kartochkasi
             if (_showPremiereBanner)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 18, 14, 6),
@@ -705,8 +769,6 @@ class _MainShellState extends State<MainShell> {
                   ),
                 ),
               ),
-
-            // 6. Janrlar qatori
             const Padding(
               padding: EdgeInsets.fromLTRB(14, 16, 14, 10),
               child: Text(
@@ -746,8 +808,6 @@ class _MainShellState extends State<MainShell> {
                 ],
               ),
             ),
-
-            // 7. Tarjima kinolar / Filmlar bo'limi
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 22, 14, 10),
               child: Row(
@@ -830,6 +890,258 @@ class _MainShellState extends State<MainShell> {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class CountryTvTab extends StatefulWidget {
+  final List<MediaItem> ownChannels;
+  final Future<void> Function(MediaItem item) onPlay;
+
+  const CountryTvTab({
+    super.key,
+    required this.ownChannels,
+    required this.onPlay,
+  });
+
+  @override
+  State<CountryTvTab> createState() => _CountryTvTabState();
+}
+
+class _CountryTvTabState extends State<CountryTvTab> {
+  final Map<String, List<MediaItem>> _cache = {};
+  String _selectedCode = 'uz';
+  String _search = '';
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectCountry('uz');
+  }
+
+  Future<void> _selectCountry(String code) async {
+    setState(() {
+      _selectedCode = code;
+      _error = null;
+    });
+    if (code == 'own' || _cache.containsKey(code)) {
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final list = await fetchCountryChannels(code);
+      if (!mounted) return;
+      setState(() {
+        _cache[code] = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = _selectedCode == 'own'
+        ? widget.ownChannels
+        : (_cache[_selectedCode] ?? []);
+    final channels = _search.isEmpty
+        ? source
+        : source
+            .where((c) => c.title.toLowerCase().contains(_search.toLowerCase()))
+            .toList();
+
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            child: Row(
+              children: [
+                const Text(
+                  'Jonli TV',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(width: 8),
+                if (!_loading && _error == null)
+                  Text(
+                    '(${channels.length})',
+                    style: const TextStyle(color: Colors.white54, fontSize: 15),
+                  ),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              itemCount: tvCountries.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (context, i) {
+                final c = tvCountries[i];
+                final selected = _selectedCode == c.code;
+                return TvFocusable(
+                  borderRadius: 22,
+                  onPressed: () => _selectCountry(c.code),
+                  child: Container(
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: selected ? const Color(0xFFE50914) : const Color(0xFF1A1B22),
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Text(
+                      '${c.flag} ${c.name}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? Colors.white : Colors.white70,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+            child: TextField(
+              onChanged: (v) => setState(() => _search = v),
+              decoration: InputDecoration(
+                hintText: 'Kanal nomini qidiring...',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                filled: true,
+                fillColor: const Color(0xFF15161C),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(
+                    child: CircularProgressIndicator(color: Color(0xFFE50914)),
+                  )
+                : _error != null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'Kanallar yuklanmadi. Internetni tekshiring.',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                            const SizedBox(height: 10),
+                            ElevatedButton(
+                              onPressed: () {
+                                _cache.remove(_selectedCode);
+                                _selectCountry(_selectedCode);
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFE50914),
+                              ),
+                              child: const Text('Qayta urinish'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : channels.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'Bu davlatda kanal topilmadi',
+                              style: TextStyle(color: Colors.white54),
+                            ),
+                          )
+                        : GridView.builder(
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 110),
+                            itemCount: channels.length,
+                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount:
+                                  MediaQuery.of(context).size.width > 650 ? 4 : 2,
+                              crossAxisSpacing: 10,
+                              mainAxisSpacing: 10,
+                              childAspectRatio: 1.4,
+                            ),
+                            itemBuilder: (context, i) {
+                              final item = channels[i];
+                              return TvFocusable(
+                                borderRadius: 12,
+                                onPressed: () => widget.onPlay(item),
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF14151B),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: Colors.white12),
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Center(
+                                          child: item.posterUrl.isNotEmpty
+                                              ? Image.network(
+                                                  item.posterUrl,
+                                                  fit: BoxFit.contain,
+                                                  errorBuilder: (_, __, ___) => const Icon(
+                                                    Icons.live_tv,
+                                                    color: Colors.white54,
+                                                    size: 32,
+                                                  ),
+                                                )
+                                              : const Icon(
+                                                  Icons.live_tv,
+                                                  color: Colors.white54,
+                                                  size: 32,
+                                                ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        children: [
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            decoration: const BoxDecoration(
+                                              color: Color(0xFFE50914),
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              item.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+          ),
+        ],
       ),
     );
   }
