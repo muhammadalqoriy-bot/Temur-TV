@@ -231,8 +231,8 @@ class SupabaseApi {
         final data = jsonDecode(utf8.decode(res.bodyBytes));
         if (data is List) {
           return data
-              .whereType>()
-              .map((e) => MediaItem.fromJson(e))
+              .where((e) => e is Map)
+              .map((e) => MediaItem.fromJson(e as dynamic))
               .where((e) => e.streamUrl.trim().isNotEmpty)
               .toList();
         }
