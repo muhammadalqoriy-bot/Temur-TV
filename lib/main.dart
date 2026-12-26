@@ -1,7 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
+
+const String supabaseUrl = 'https://txnopujjrihrxptstolo.supabase.co';
+const String supabaseKey = 'sb_publishable__iTh91eOVkFwS5J5j3k3kw_btpRE-ec';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,8 +22,7 @@ class MediaItem {
   final String quality;
   final String description;
   final String streamUrl;
-  final Color colorStart;
-  final Color colorEnd;
+  final String posterUrl;
   final bool isLive;
 
   const MediaItem({
@@ -30,93 +34,51 @@ class MediaItem {
     required this.quality,
     required this.description,
     required this.streamUrl,
-    required this.colorStart,
-    required this.colorEnd,
+    this.posterUrl = '',
     this.isLive = false,
   });
+
+  factory MediaItem.fromJson(Map<String, dynamic> j) {
+    return MediaItem(
+      id: (j['id'] ?? '').toString(),
+      title: (j['title'] ?? 'Nomsiz').toString(),
+      category: (j['category'] ?? 'Filmlar').toString(),
+      year: (j['year'] ?? '2026').toString(),
+      rating: (j['rating'] ?? '8.0').toString(),
+      quality: (j['quality'] ?? 'HD').toString(),
+      description: (j['description'] ?? '').toString(),
+      streamUrl: (j['stream_url'] ?? '').toString(),
+      posterUrl: (j['poster_url'] ?? '').toString(),
+      isLive: j['is_live'] == true,
+    );
+  }
+
+  Color get colorStart {
+    switch (category) {
+      case 'Jonli TV':
+        return const Color(0xFF1D4ED8);
+      case 'Seriallar':
+        return const Color(0xFF6D28D9);
+      default:
+        return const Color(0xFF991B1B);
+    }
+  }
+
+  Color get colorEnd => const Color(0xFF111827);
 }
 
-const List<MediaItem> demoCatalog = [
-  MediaItem(
-    id: '1',
-    title: 'Big Buck Bunny',
-    category: 'Filmlar',
-    year: '2026',
-    rating: '8.6',
-    quality: 'HD',
-    description:
-        'Katta ekranda pleyer sifatini sinash uchun tayyorlangan sarguzasht demo film.',
-    streamUrl:
-        'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-    colorStart: Color(0xFF991B1B),
-    colorEnd: Color(0xFF1F2937),
-  ),
-  MediaItem(
-    id: '2',
-    title: 'Jonli Test Kanal 1',
-    category: 'Jonli TV',
-    year: 'LIVE',
-    rating: 'HLS',
-    quality: '1080p',
-    description: 'To\'g\'ridan-to\'g\'ri HLS (.m3u8) efir oqimini tekshirish uchun test kanal.',
-    streamUrl: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-    colorStart: Color(0xFF1D4ED8),
-    colorEnd: Color(0xFF0F172A),
-    isLive: true,
-  ),
-  MediaItem(
-    id: '3',
-    title: 'Jonli Test Kanal 2',
-    category: 'Jonli TV',
-    year: 'LIVE',
-    rating: 'HLS',
-    quality: 'HD',
-    description: 'Ikkinchi HLS oqim kanali — tezlik va pult bilan almashishni sinash uchun.',
-    streamUrl: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8',
-    colorStart: Color(0xFF0F766E),
-    colorEnd: Color(0xFF111827),
-    isLive: true,
-  ),
-  MediaItem(
-    id: '4',
-    title: 'Elephants Dream',
-    category: 'Seriallar',
-    year: '2025',
-    rating: '8.1',
-    quality: 'HD',
-    description: 'Fantastik muhitdagi qisqa animatsion serial qismi (demo).',
-    streamUrl:
-        'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
-    colorStart: Color(0xFF6D28D9),
-    colorEnd: Color(0xFF111827),
-  ),
-  MediaItem(
-    id: '5',
-    title: 'Sintel Demo',
-    category: 'Filmlar',
-    year: '2024',
-    rating: '8.4',
-    quality: 'HD',
-    description: 'Yorqin kadrlar va dinamik tovushga ega qisqa demo film.',
-    streamUrl:
-        'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4',
-    colorStart: Color(0xFFB45309),
-    colorEnd: Color(0xFF18181B),
-  ),
-  MediaItem(
-    id: '6',
-    title: 'Tears of Steel',
-    category: 'Seriallar',
-    year: '2026',
-    rating: '8.3',
-    quality: 'Full HD',
-    description: 'Ilmiy-fantastika uslubidagi test video oqimi.',
-    streamUrl:
-        'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-    colorStart: Color(0xFF0E7490),
-    colorEnd: Color(0xFF0B0E14),
-  ),
-];
+Future<List<MediaItem>> fetchCatalog() async {
+  final uri = Uri.parse('$supabaseUrl/rest/v1/media_items?select=*&order=id.desc');
+  final res = await http.get(uri, headers: {'apikey': supabaseKey});
+  if (res.statusCode != 200) {
+    throw Exception('Server xatosi: ${res.statusCode}');
+  }
+  final List data = jsonDecode(utf8.decode(res.bodyBytes)) as List;
+  return data
+      .map((e) => MediaItem.fromJson(e as Map<String, dynamic>))
+      .where((item) => item.streamUrl.isNotEmpty)
+      .toList();
+}
 
 class TemurTvApp extends StatelessWidget {
   const TemurTvApp({super.key});
@@ -153,6 +115,36 @@ class _HomeScreenState extends State<HomeScreen> {
     'Seriallar',
   ];
   String _selectedCategory = 'Barchasi';
+  List<MediaItem> _items = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await fetchCatalog();
+      if (!mounted) return;
+      setState(() {
+        _items = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
 
   void _openDetails(MediaItem item) {
     Navigator.push(
@@ -170,168 +162,243 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final featured = demoCatalog.first;
-    final liveItems = demoCatalog.where((e) => e.category == 'Jonli TV').toList();
-    final movieItems = demoCatalog.where((e) => e.category == 'Filmlar').toList();
-    final seriesItems = demoCatalog.where((e) => e.category == 'Seriallar').toList();
-
+    final liveItems = _items.where((e) => e.category == 'Jonli TV').toList();
+    final movieItems = _items.where((e) => e.category == 'Filmlar').toList();
+    final seriesItems = _items.where((e) => e.category == 'Seriallar').toList();
     final filteredItems = _selectedCategory == 'Barchasi'
-        ? demoCatalog
-        : demoCatalog.where((e) => e.category == _selectedCategory).toList();
+        ? _items
+        : _items.where((e) => e.category == _selectedCategory).toList();
 
     return Scaffold(
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE50914),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Text(
-                        'TEMUR',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.5,
-                          fontSize: 15,
-                        ),
-                      ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE50914),
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    const SizedBox(width: 6),
-                    const Text(
-                      'TV',
+                    child: const Text(
+                      'TEMUR',
                       style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
                         letterSpacing: 1.5,
+                        fontSize: 15,
                       ),
                     ),
-                    const Spacer(),
-                    TvFocusable(
-                      borderRadius: 24,
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const SearchScreen()),
-                        );
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1A1F2B),
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: const Icon(Icons.search, size: 22),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
-                child: _HeroBanner(
-                  item: featured,
-                  onPlay: () => _openPlayer(featured),
-                  onDetails: () => _openDetails(featured),
-                ),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 44,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: _categories.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final cat = _categories[index];
-                    final selected = _selectedCategory == cat;
-                    return TvFocusable(
-                      borderRadius: 20,
-                      onPressed: () => setState(() => _selectedCategory = cat),
-                      child: Container(
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? const Color(0xFFE50914)
-                              : const Color(0xFF1A1F2B),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          cat,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: selected ? Colors.white : Colors.white70,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 18)),
-            if (_selectedCategory == 'Barchasi') ...[
-              SliverToBoxAdapter(
-                child: _MediaRowSection(
-                  title: 'Jonli TV kanallar',
-                  items: liveItems,
-                  isWideCard: true,
-                  onTapItem: _openPlayer,
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: _MediaRowSection(
-                  title: 'Mashhur filmlar',
-                  items: movieItems,
-                  isWideCard: false,
-                  onTapItem: _openDetails,
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: _MediaRowSection(
-                  title: 'Seriallar va qisqa videolar',
-                  items: seriesItems,
-                  isWideCard: false,
-                  onTapItem: _openDetails,
-                ),
-              ),
-            ] else
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: MediaQuery.of(context).size.width > 650 ? 4 : 2,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                    childAspectRatio: _selectedCategory == 'Jonli TV' ? 1.55 : 0.78,
                   ),
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final item = filteredItems[index];
-                      return _PosterCard(
-                        item: item,
-                        isWide: _selectedCategory == 'Jonli TV',
-                        onTap: () => item.isLive
-                            ? _openPlayer(item)
-                            : _openDetails(item),
+                  const SizedBox(width: 6),
+                  const Text(
+                    'TV',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 20,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  const Spacer(),
+                  TvFocusable(
+                    borderRadius: 24,
+                    onPressed: _loadData,
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A1F2B),
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: const Icon(Icons.refresh, size: 22),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TvFocusable(
+                    borderRadius: 24,
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => SearchScreen(items: _items),
+                        ),
                       );
                     },
-                    childCount: filteredItems.length,
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A1F2B),
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: const Icon(Icons.search, size: 22),
+                    ),
                   ),
-                ),
+                ],
               ),
-            const SliverToBoxAdapter(child: SizedBox(height: 28)),
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: Color(0xFFE50914)),
+                    )
+                  : _error != null
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text(
+                                  'Katalog yuklanmadi.\nSupabase SQL skripti va internetni tekshiring.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: Colors.white70),
+                                ),
+                                const SizedBox(height: 12),
+                                ElevatedButton(
+                                  onPressed: _loadData,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFFE50914),
+                                  ),
+                                  child: const Text('Qayta urinish'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : _items.isEmpty
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text(
+                                    'Hozircha film yoki kanal qo\'shilmagan.',
+                                    style: TextStyle(color: Colors.white70),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  ElevatedButton(
+                                    onPressed: _loadData,
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFE50914),
+                                    ),
+                                    child: const Text('Yangilash'),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : RefreshIndicator(
+                              color: const Color(0xFFE50914),
+                              onRefresh: _loadData,
+                              child: CustomScrollView(
+                                slivers: [
+                                  SliverToBoxAdapter(
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+                                      child: _HeroBanner(
+                                        item: _items.first,
+                                        onPlay: () => _openPlayer(_items.first),
+                                        onDetails: () => _openDetails(_items.first),
+                                      ),
+                                    ),
+                                  ),
+                                  SliverToBoxAdapter(
+                                    child: SizedBox(
+                                      height: 44,
+                                      child: ListView.separated(
+                                        scrollDirection: Axis.horizontal,
+                                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                                        itemCount: _categories.length,
+                                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                                        itemBuilder: (context, index) {
+                                          final cat = _categories[index];
+                                          final selected = _selectedCategory == cat;
+                                          return TvFocusable(
+                                            borderRadius: 20,
+                                            onPressed: () =>
+                                                setState(() => _selectedCategory = cat),
+                                            child: Container(
+                                              alignment: Alignment.center,
+                                              padding: const EdgeInsets.symmetric(horizontal: 18),
+                                              decoration: BoxDecoration(
+                                                color: selected
+                                                    ? const Color(0xFFE50914)
+                                                    : const Color(0xFF1A1F2B),
+                                                borderRadius: BorderRadius.circular(20),
+                                              ),
+                                              child: Text(
+                                                cat,
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  color: selected ? Colors.white : Colors.white70,
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                  const SliverToBoxAdapter(child: SizedBox(height: 18)),
+                                  if (_selectedCategory == 'Barchasi') ...[
+                                    if (liveItems.isNotEmpty)
+                                      SliverToBoxAdapter(
+                                        child: _MediaRowSection(
+                                          title: 'Jonli TV kanallar',
+                                          items: liveItems,
+                                          isWideCard: true,
+                                          onTapItem: _openPlayer,
+                                        ),
+                                      ),
+                                    if (movieItems.isNotEmpty)
+                                      SliverToBoxAdapter(
+                                        child: _MediaRowSection(
+                                          title: 'Filmlar',
+                                          items: movieItems,
+                                          isWideCard: false,
+                                          onTapItem: _openDetails,
+                                        ),
+                                      ),
+                                    if (seriesItems.isNotEmpty)
+                                      SliverToBoxAdapter(
+                                        child: _MediaRowSection(
+                                          title: 'Seriallar',
+                                          items: seriesItems,
+                                          isWideCard: false,
+                                          onTapItem: _openDetails,
+                                        ),
+                                      ),
+                                  ] else
+                                    SliverPadding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                                      sliver: SliverGrid(
+                                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount:
+                                              MediaQuery.of(context).size.width > 650 ? 4 : 2,
+                                          crossAxisSpacing: 12,
+                                          mainAxisSpacing: 12,
+                                          childAspectRatio:
+                                              _selectedCategory == 'Jonli TV' ? 1.55 : 0.78,
+                                        ),
+                                        delegate: SliverChildBuilderDelegate(
+                                          (context, index) {
+                                            final item = filteredItems[index];
+                                            return _PosterCard(
+                                              item: item,
+                                              isWide: _selectedCategory == 'Jonli TV',
+                                              onTap: () => item.isLive
+                                                  ? _openPlayer(item)
+                                                  : _openDetails(item),
+                                            );
+                                          },
+                                          childCount: filteredItems.length,
+                                        ),
+                                      ),
+                                    ),
+                                  const SliverToBoxAdapter(child: SizedBox(height: 28)),
+                                ],
+                              ),
+                            ),
+            ),
           ],
         ),
       ),
@@ -353,85 +420,115 @@ class _HeroBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isWide = MediaQuery.of(context).size.width > 650;
-    return Container(
-      height: isWide ? 240 : 210,
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [item.colorStart, item.colorEnd, const Color(0xFF090B10)],
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        height: isWide ? 240 : 210,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [item.colorStart, item.colorEnd, const Color(0xFF090B10)],
+          ),
+          border: Border.all(color: Colors.white12),
         ),
-        border: Border.all(color: Colors.white12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: const Color(0xFFE50914),
-              borderRadius: BorderRadius.circular(6),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (item.posterUrl.isNotEmpty)
+              Image.network(
+                item.posterUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x33000000), Color(0xCC090B10)],
+                ),
+              ),
             ),
-            child: const Text(
-              'TAVSIYA ETILADI',
-              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            item.title,
-            style: TextStyle(
-              fontSize: isWide ? 30 : 24,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${item.year} • ${item.quality} • ★ ${item.rating}',
-            style: const TextStyle(color: Colors.white70, fontSize: 13),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              TvFocusable(
-                borderRadius: 10,
-                onPressed: onPlay,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE50914),
-                    borderRadius: BorderRadius.circular(10),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE50914),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      item.isLive ? 'JONLI EFIR' : 'YANGI QO\'SHILDI',
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1,
+                      ),
+                    ),
                   ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
+                  const SizedBox(height: 8),
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: isWide ? 30 : 24,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${item.year} • ${item.quality} • ★ ${item.rating}',
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
                     children: [
-                      Icon(Icons.play_arrow, size: 20),
-                      SizedBox(width: 4),
-                      Text('Tomosha qilish', style: TextStyle(fontWeight: FontWeight.bold)),
+                      TvFocusable(
+                        borderRadius: 10,
+                        onPressed: onPlay,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE50914),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.play_arrow, size: 20),
+                              SizedBox(width: 4),
+                              Text('Tomosha qilish', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      TvFocusable(
+                        borderRadius: 10,
+                        onPressed: onDetails,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.white12,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Text('Batafsil', style: TextStyle(fontWeight: FontWeight.w600)),
+                        ),
+                      ),
                     ],
                   ),
-                ),
+                ],
               ),
-              const SizedBox(width: 10),
-              TvFocusable(
-                borderRadius: 10,
-                onPressed: onDetails,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white12,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Text('Batafsil', style: TextStyle(fontWeight: FontWeight.w600)),
-                ),
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -466,7 +563,7 @@ class _MediaRowSection extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           SizedBox(
-            height: isWideCard ? 128 : 195,
+            height: isWideCard ? 132 : 198,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -475,7 +572,7 @@ class _MediaRowSection extends StatelessWidget {
               itemBuilder: (context, index) {
                 final item = items[index];
                 return SizedBox(
-                  width: isWideCard ? 220 : 138,
+                  width: isWideCard ? 225 : 140,
                   child: _PosterCard(
                     item: item,
                     isWide: isWideCard,
@@ -507,73 +604,100 @@ class _PosterCard extends StatelessWidget {
     return TvFocusable(
       borderRadius: 14,
       onPressed: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [item.colorStart, item.colorEnd],
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [item.colorStart, item.colorEnd],
+            ),
           ),
-          border: Border.all(color: Colors.white12),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                if (item.isLive)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE50914),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (item.posterUrl.isNotEmpty)
+                Image.network(
+                  item.posterUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x22000000), Color(0xCC000000)],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Icon(Icons.circle, size: 7, color: Colors.white),
-                        SizedBox(width: 4),
-                        Text('JONLI', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                        if (item.isLive)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE50914),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.circle, size: 7, color: Colors.white),
+                                SizedBox(width: 4),
+                                Text('JONLI', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          )
+                        else
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '★ ${item.rating}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFFF59E0B),
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        Text(item.quality, style: const TextStyle(fontSize: 11, color: Colors.white70)),
                       ],
                     ),
-                  )
-                else
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(4),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          item.isLive ? Icons.live_tv : Icons.play_circle_fill,
+                          size: isWide ? 28 : 34,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          item.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        ),
+                      ],
                     ),
-                    child: Text(
-                      '★ ${item.rating}',
-                      style: const TextStyle(fontSize: 11, color: Color(0xFFF59E0B), fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                Text(item.quality, style: const TextStyle(fontSize: 11, color: Colors.white70)),
-              ],
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  item.isLive ? Icons.live_tv : Icons.play_circle_fill,
-                  size: isWide ? 28 : 34,
-                  color: Colors.white,
+                  ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  item.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -588,32 +712,45 @@ class DetailsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
+      appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0),
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              height: 180,
-              width: double.infinity,
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                gradient: LinearGradient(
-                  colors: [item.colorStart, item.colorEnd],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+            ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                height: 200,
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [item.colorStart, item.colorEnd],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
                 ),
-              ),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                child: Text(
-                  item.title,
-                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (item.posterUrl.isNotEmpty)
+                      Image.network(
+                        item.posterUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    Container(color: Colors.black38),
+                    Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: Text(
+                          item.title,
+                          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -624,7 +761,7 @@ class DetailsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              item.description,
+              item.description.isEmpty ? 'Tavsif qo\'shilmagan.' : item.description,
               style: const TextStyle(fontSize: 15, height: 1.5, color: Colors.white),
             ),
             const SizedBox(height: 24),
@@ -661,7 +798,9 @@ class DetailsScreen extends StatelessWidget {
 }
 
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+  final List<MediaItem> items;
+
+  const SearchScreen({super.key, required this.items});
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -679,7 +818,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final results = demoCatalog
+    final results = widget.items
         .where((item) => item.title.toLowerCase().contains(_query.toLowerCase()))
         .toList();
 
@@ -949,9 +1088,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         : const CircularProgressIndicator(color: Color(0xFFE50914)),
               ),
               if (_showControls) ...[
-                Positioned.fill(
-                  child: Container(color: Colors.black38),
-                ),
+                Positioned.fill(child: Container(color: Colors.black38)),
                 Positioned(
                   top: 12,
                   left: 12,
