@@ -36,12 +36,13 @@ jobs:
           cp /tmp/pubspec.yaml pubspec.yaml
           cp /tmp/main.dart lib/main.dart
 
-      - name: Android TV va Internet ruxsatlarini qo'shish
+      - name: Android TV, Internet va nomni sozlash
         run: |
           python3 - << 'EOF'
           p = "android/app/src/main/AndroidManifest.xml"
           with open(p, "r", encoding="utf-8") as f:
               s = f.read()
+          s = s.replace('android:label="temur_tv"', 'android:label="Temur TV"')
           if "android.permission.INTERNET" not in s:
               s = s.replace(
                   "<application",
@@ -60,16 +61,28 @@ jobs:
               f.write(s)
           EOF
 
-      - name: Kutubxonalarni o'rnatish va APK yig'ish
+      - name: APK yig'ish, tekislash va V1+V2+V3 imzolash
         run: |
           flutter pub get
           flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk Temur-TV.apk
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          keytool -genkeypair -v -keystore /tmp/temurtv.jks \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias temurtv -storepass temur1234 -keypass temur1234 \
+            -dname "CN=TemurTV,O=TemurTV,C=UZ"
+          "$BUILD_TOOLS/zipalign" -p -f 4 build/app/outputs/flutter-apk/app-release.apk /tmp/aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks /tmp/temurtv.jks --ks-key-alias temurtv \
+            --ks-pass pass:temur1234 --key-pass pass:temur1234 \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out Temur-TV.apk /tmp/aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose Temur-TV.apk
           ls -lh Temur-TV.apk
 
-      - name: Releases bo'limiga to'g'ridan-to'g'ri APK yuklash
+      - name: Releases bo'limiga yuklash
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Temur TV v1.0.${{ github.run_number }}
           files: Temur-TV.apk
+description: 
