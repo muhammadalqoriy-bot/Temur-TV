@@ -19,46 +19,35 @@ jobs:
       - name: Java 17 o'rnatish
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
       - name: Flutter o'rnatish
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
-          cache: true
+          channel: stable
 
-      - name: Android loyiha fayllarini yaratish
+      - name: Android loyiha va ikonkalarni tayyorlash
         run: |
-          cp pubspec.yaml /tmp/pubspec.yaml
-          cp lib/main.dart /tmp/main.dart
-          flutter create . --platforms=android --org uz.temurtv --project-name temur_tv
-          cp /tmp/pubspec.yaml pubspec.yaml
-          cp /tmp/main.dart lib/main.dart
+          if [ ! -d "android" ]; then
+            flutter create . --platforms android --project-name temur_tv --org com.temurtv
+          fi
 
-      - name: Yangi logodan ikonka va TV bannerini yaratish
-        run: |
-          python3 -m pip install --quiet pillow
-          python3 - << 'EOF'
-          import os
-          from PIL import Image, ImageDraw, ImageFont
+          LOGO=""
+          for f in 1798310269527.jpg assets/logo.png assets/logo.jpg logo.png logo.jpg; do
+            if [ -f "$f" ]; then
+              LOGO="$f"
+              break
+            fi
+          done
 
-          def load_font(size):
-              for path in [
-                  "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-                  "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-              ]:
-                  if os.path.exists(path):
-                      return ImageFont.truetype(path, size)
-              return ImageFont.load_default()
-
-          logo_path = None
-          for candidate in ["1798310269527.jpg", "assets/logo.png", "assets/logo.jpg", "logo.png", "logo.jpg"]:
-              if os.path.exists(candidate):
-                  logo_path = candidate
-                  break
-
-          res_dir = "android/app/src/main/res"
+          if [ -n "$LOGO" ]; then
+            mkdir -p assets
+            cp "$LOGO" assets/logo.jpg
+            python3 -m pip install --quiet pillow
+            python3 - << EOF
+          from PIL import Image, ImageOps
+          img = Image.open("$LOGO").convert("RGB")
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -66,94 +55,96 @@ jobs:
               "mipmap-xxhdpi": 144,
               "mipmap-xxxhdpi": 192,
           }
-
-          if logo_path:
-              src = Image.open(logo_path).convert("RGBA")
-              print("Using logo:", logo_path)
-              for folder, sz in sizes.items():
-                  out_dir = os.path.join(res_dir, folder)
-                  os.makedirs(out_dir, exist_ok=True)
-                  icon = src.resize((sz, sz), Image.LANCZOS)
-                  icon.save(os.path.join(out_dir, "ic_launcher.png"))
-
-              banner_dir = os.path.join(res_dir, "drawable-xhdpi")
-              os.makedirs(banner_dir, exist_ok=True)
-              bw, bh = 320, 180
-              banner = Image.new("RGBA", (bw, bh), (7, 8, 12, 255))
-              bd = ImageDraw.Draw(banner)
-              bd.rectangle([0, 0, 10, bh], fill=(229, 9, 20, 255))
-              logo_small = src.resize((120, 120), Image.LANCZOS)
-              banner.paste(logo_small, (18, 30), logo_small)
-              bd.text((146, 58), "TEMUR TV", fill=(255, 255, 255, 255), font=load_font(28))
-              bd.text((148, 98), "FILMLAR • JONLI TV", fill=(185, 192, 206, 255), font=load_font(13))
-              banner.save(os.path.join(banner_dir, "tv_banner.png"))
-          else:
-              print("Logo fayli topilmadi, zaxira ikonka yaratilmoqda.")
-              for folder, sz in sizes.items():
-                  out_dir = os.path.join(res_dir, folder)
-                  os.makedirs(out_dir, exist_ok=True)
-                  img = Image.new("RGBA", (sz, sz), (7, 8, 12, 255))
-                  d = ImageDraw.Draw(img)
-                  r = sz // 4
-                  cx, cy = sz // 2, sz // 2
-                  d.polygon([(cx - r // 2, cy - r), (cx - r // 2, cy + r), (cx + r, cy)], fill=(229, 9, 20, 255))
-                  img.save(os.path.join(out_dir, "ic_launcher.png"))
-              banner_dir = os.path.join(res_dir, "drawable-xhdpi")
-              os.makedirs(banner_dir, exist_ok=True)
-              banner = Image.new("RGBA", (320, 180), (7, 8, 12, 255))
-              bd = ImageDraw.Draw(banner)
-              bd.text((55, 68), "TEMUR TV", fill=(255, 255, 255, 255), font=load_font(38))
-              banner.save(os.path.join(banner_dir, "tv_banner.png"))
+          import os
+          for folder, sz in sizes.items():
+              p = f"android/app/src/main/res/{folder}"
+              os.makedirs(p, exist_ok=True)
+              icon = ImageOps.fit(img, (sz, sz), Image.Resampling.LANCZOS)
+              icon.save(f"{p}/ic_launcher.png")
+          os.makedirs("android/app/src/main/res/drawable-xhdpi", exist_ok=True)
+          banner = Image.new("RGB", (320, 180), (7, 8, 12))
+          fitted = ImageOps.contain(img, (300, 160), Image.Resampling.LANCZOS)
+          banner.paste(fitted, ((320 - fitted.width) // 2, (180 - fitted.height) // 2))
+          banner.save("android/app/src/main/res/drawable-xhdpi/tv_banner.png")
           EOF
+          fi
 
-      - name: Android TV, Internet, banner va nomni sozlash
-        run: |
           python3 - << 'EOF'
-          p = "android/app/src/main/AndroidManifest.xml"
-          with open(p, "r", encoding="utf-8") as f:
-              s = f.read()
-          s = s.replace('android:label="temur_tv"', 'android:label="Temur TV"')
-          if "android:banner=" not in s:
-              s = s.replace(
+          import re
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              text = f.read()
+
+          for perm in [
+              'android.permission.INTERNET',
+              'android.permission.POST_NOTIFICATIONS',
+              'android.permission.REQUEST_INSTALL_PACKAGES',
+          ]:
+              if perm not in text:
+                  text = text.replace(
+                      "<application",
+                      f'    <uses-permission android:name="{perm}"/>\n    <application',
+                      1,
+                  )
+
+          if 'android.software.leanback' not in text:
+              text = text.replace(
                   "<application",
-                  '<application android:banner="@drawable/tv_banner"',
-                  1,
-              )
-          if "android.permission.INTERNET" not in s:
-              s = s.replace(
-                  "<application",
-                  '<uses-permission android:name="android.permission.INTERNET"/>\n'
                   '    <uses-feature android:name="android.software.leanback" android:required="false"/>\n'
                   '    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>\n    <application',
                   1,
               )
-          if "LEANBACK_LAUNCHER" not in s:
-              s = s.replace(
-                  '<category android:name="android.intent.category.LAUNCHER"/>',
-                  '<category android:name="android.intent.category.LAUNCHER"/>\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>',
+
+          text = re.sub(r'android:label="[^"]*"', 'android:label="Temur TV"', text, count=1)
+          if 'android:banner=' not in text:
+              text = text.replace("<application", '<application\n        android:banner="@drawable/tv_banner"', 1)
+          if 'LEANBACK_LAUNCHER' not in text:
+              text = text.replace(
+                  'android.intent.category.LAUNCHER"/>',
+                  'android.intent.category.LAUNCHER"/>\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>',
                   1,
               )
-          with open(p, "w", encoding="utf-8") as f:
-              f.write(s)
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(text)
           EOF
 
-      - name: APK yig'ish, tekislash va V1+V2+V3 imzolash
+      - name: APK yig'ish, tekislash va doimiy kalit bilan imzolash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           flutter pub get
           flutter build apk --release
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
-          keytool -genkeypair -v -keystore /tmp/temurtv.jks \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias temurtv -storepass temur1234 -keypass temur1234 \
-            -dname "CN=TemurTV,O=TemurTV,C=UZ"
-          "$BUILD_TOOLS/zipalign" -p -f 4 build/app/outputs/flutter-apk/app-release.apk /tmp/aligned.apk
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks /tmp/temurtv.jks --ks-key-alias temurtv \
-            --ks-pass pass:temur1234 --key-pass pass:temur1234 \
-            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out Temur-TV.apk /tmp/aligned.apk
-          "$BUILD_TOOLS/apksigner" verify --verbose Temur-TV.apk
-          ls -lh Temur-TV.apk
+
+          BUILD_TOOLS=$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)
+          UNSIGNED="build/app/outputs/flutter-apk/app-release.apk"
+          ALIGNED="Temur-TV-aligned.apk"
+          FINAL_APK="Temur-TV.apk"
+
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED" "$ALIGNED"
+
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > release.jks
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks release.jks \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass "pass:$KEYSTORE_PASSWORD" \
+              --key-pass "pass:$KEY_PASSWORD" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "$FINAL_APK" \
+              "$ALIGNED"
+            rm -f release.jks
+          else
+            echo "::error::KEYSTORE_BASE64 secret topilmadi!"
+            exit 1
+          fi
+
+          "$BUILD_TOOLS/apksigner" verify --verbose "$FINAL_APK"
 
       - name: Releases bo'limiga yuklash
         uses: softprops/action-gh-release@v2
@@ -161,5 +152,4 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: Temur TV v1.0.${{ github.run_number }}
           files: Temur-TV.apk
-
-
+          make_latest: "true"
