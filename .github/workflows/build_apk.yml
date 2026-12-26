@@ -36,7 +36,7 @@ jobs:
           cp /tmp/pubspec.yaml pubspec.yaml
           cp /tmp/main.dart lib/main.dart
 
-      - name: Temur TV ikonka va Android TV bannerini yaratish
+      - name: Yangi logodan ikonka va TV bannerini yaratish
         run: |
           python3 -m pip install --quiet pillow
           python3 - << 'EOF'
@@ -52,7 +52,13 @@ jobs:
                       return ImageFont.truetype(path, size)
               return ImageFont.load_default()
 
-          # 1. Ilova ikonkasi (barcha mipmap o'lchamlar uchun)
+          logo_path = None
+          for candidate in ["1798310269527.jpg", "assets/logo.png", "assets/logo.jpg", "logo.png", "logo.jpg"]:
+              if os.path.exists(candidate):
+                  logo_path = candidate
+                  break
+
+          res_dir = "android/app/src/main/res"
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -60,47 +66,44 @@ jobs:
               "mipmap-xxhdpi": 144,
               "mipmap-xxxhdpi": 192,
           }
-          res_dir = "android/app/src/main/res"
-          for folder, sz in sizes.items():
-              out_dir = os.path.join(res_dir, folder)
-              os.makedirs(out_dir, exist_ok=True)
-              img = Image.new("RGBA", (sz, sz), (9, 11, 16, 255))
-              d = ImageDraw.Draw(img)
-              pad = max(2, sz // 14)
-              d.rounded_rectangle(
-                  [pad, pad, sz - pad, sz - pad],
-                  radius=max(6, sz // 5),
-                  fill=(22, 27, 38, 255),
-                  outline=(229, 9, 20, 255),
-                  width=max(2, sz // 24),
-              )
-              # Play triangle
-              cx, cy = sz // 2, int(sz * 0.43)
-              r = int(sz * 0.22)
-              tri = [(cx - r // 2, cy - r), (cx - r // 2, cy + r), (cx + r, cy)]
-              d.polygon(tri, fill=(229, 9, 20, 255))
-              # TTV label
-              font = load_font(max(9, sz // 5))
-              text = "TEMUR"
-              bbox = d.textbbox((0, 0), text, font=font)
-              tw = bbox[2] - bbox[0]
-              d.text(((sz - tw) // 2, int(sz * 0.70)), text, fill=(255, 255, 255, 255), font=font)
-              img.save(os.path.join(out_dir, "ic_launcher.png"))
 
-          # 2. Android TV banner (320x180)
-          banner_dir = os.path.join(res_dir, "drawable-xhdpi")
-          os.makedirs(banner_dir, exist_ok=True)
-          bw, bh = 320, 180
-          banner = Image.new("RGBA", (bw, bh), (9, 11, 16, 255))
-          bd = ImageDraw.Draw(banner)
-          bd.rectangle([0, 0, 14, bh], fill=(229, 9, 20, 255))
-          bd.rounded_rectangle([38, 52, 112, 126], radius=16, fill=(229, 9, 20, 255))
-          bd.polygon([(64, 70), (64, 108), (96, 89)], fill=(255, 255, 255, 255))
-          f_big = load_font(34)
-          f_small = load_font(15)
-          bd.text((130, 56), "TEMUR TV", fill=(255, 255, 255, 255), font=f_big)
-          bd.text((132, 102), "FILMLAR • JONLI TV", fill=(180, 188, 204, 255), font=f_small)
-          banner.save(os.path.join(banner_dir, "tv_banner.png"))
+          if logo_path:
+              src = Image.open(logo_path).convert("RGBA")
+              print("Using logo:", logo_path)
+              for folder, sz in sizes.items():
+                  out_dir = os.path.join(res_dir, folder)
+                  os.makedirs(out_dir, exist_ok=True)
+                  icon = src.resize((sz, sz), Image.LANCZOS)
+                  icon.save(os.path.join(out_dir, "ic_launcher.png"))
+
+              banner_dir = os.path.join(res_dir, "drawable-xhdpi")
+              os.makedirs(banner_dir, exist_ok=True)
+              bw, bh = 320, 180
+              banner = Image.new("RGBA", (bw, bh), (7, 8, 12, 255))
+              bd = ImageDraw.Draw(banner)
+              bd.rectangle([0, 0, 10, bh], fill=(229, 9, 20, 255))
+              logo_small = src.resize((120, 120), Image.LANCZOS)
+              banner.paste(logo_small, (18, 30), logo_small)
+              bd.text((146, 58), "TEMUR TV", fill=(255, 255, 255, 255), font=load_font(28))
+              bd.text((148, 98), "FILMLAR • JONLI TV", fill=(185, 192, 206, 255), font=load_font(13))
+              banner.save(os.path.join(banner_dir, "tv_banner.png"))
+          else:
+              print("Logo fayli topilmadi, zaxira ikonka yaratilmoqda.")
+              for folder, sz in sizes.items():
+                  out_dir = os.path.join(res_dir, folder)
+                  os.makedirs(out_dir, exist_ok=True)
+                  img = Image.new("RGBA", (sz, sz), (7, 8, 12, 255))
+                  d = ImageDraw.Draw(img)
+                  r = sz // 4
+                  cx, cy = sz // 2, sz // 2
+                  d.polygon([(cx - r // 2, cy - r), (cx - r // 2, cy + r), (cx + r, cy)], fill=(229, 9, 20, 255))
+                  img.save(os.path.join(out_dir, "ic_launcher.png"))
+              banner_dir = os.path.join(res_dir, "drawable-xhdpi")
+              os.makedirs(banner_dir, exist_ok=True)
+              banner = Image.new("RGBA", (320, 180), (7, 8, 12, 255))
+              bd = ImageDraw.Draw(banner)
+              bd.text((55, 68), "TEMUR TV", fill=(255, 255, 255, 255), font=load_font(38))
+              banner.save(os.path.join(banner_dir, "tv_banner.png"))
           EOF
 
       - name: Android TV, Internet, banner va nomni sozlash
@@ -158,4 +161,5 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: Temur TV v1.0.${{ github.run_number }}
           files: Temur-TV.apk
+
 
