@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -61,9 +64,12 @@ jobs:
         run: |
           flutter pub get
           flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk Temur-TV.apk
+          ls -lh Temur-TV.apk
 
-      - name: Tayyor APK ni saqlash
-        uses: actions/upload-artifact@v4
+      - name: Releases bo'limiga to'g'ridan-to'g'ri APK yuklash
+        uses: softprops/action-gh-release@v2
         with:
-          name: temur-tv-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          tag_name: v1.0.${{ github.run_number }}
+          name: Temur TV v1.0.${{ github.run_number }}
+          files: Temur-TV.apk
