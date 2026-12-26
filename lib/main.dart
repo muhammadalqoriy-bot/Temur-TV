@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
+import 'admin_and_update.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -830,6 +831,7 @@ class _MainShellState extends State<MainShell> {
     super.initState();
     _items = widget.initialItems;
     _loadLocalState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => checkForAppUpdate(context));
     if (_items.isEmpty) _refreshAll();
     if (widget.openOnStart != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2493,12 +2495,21 @@ class ProfileTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          const Center(
-            child: Text(
-              'Ilova versiyasi: 1.0.0',
-              style: TextStyle(color: Colors.white38, fontSize: 12),
+        Center(
+            child: GestureDetector(
+              onLongPress: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AdminPanelScreen()),
+              ),
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Text(
+                  'Ilova versiyasi: $kAppVersion',
+                  style: TextStyle(color: Colors.white38, fontSize: 12),
+                ),
+              ),
             ),
           ),
+
         ],
       ),
     );
