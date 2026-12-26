@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 const String supabaseUrl = 'https://txnopujjrihrxptstolo.supabase.co';
@@ -60,11 +62,79 @@ class MediaItem {
       case 'Seriallar':
         return const Color(0xFF6D28D9);
       default:
-        return const Color(0xFF991B1B);
+        return const Color(0xFF3F3F46);
     }
   }
 
-  Color get colorEnd => const Color(0xFF111827);
+  Color get colorEnd => const Color(0xFF141418);
+}
+
+class WatchProgress {
+  final int positionMs;
+  final int durationMs;
+  final int updatedAt;
+
+  const WatchProgress({
+    required this.positionMs,
+    required this.durationMs,
+    required this.updatedAt,
+  });
+
+  double get ratio =>
+      durationMs > 0 ? (positionMs / durationMs).clamp(0.0, 1.0) : 0.0;
+
+  bool get isUnfinished =>
+      durationMs > 0 && positionMs >= 5000 && ratio < 0.92;
+
+  Map<String, dynamic> toJson() => {
+        'positionMs': positionMs,
+        'durationMs': durationMs,
+        'updatedAt': updatedAt,
+      };
+
+  factory WatchProgress.fromJson(Map<String, dynamic> j) => WatchProgress(
+        positionMs: (j['positionMs'] as num?)?.toInt() ?? 0,
+        durationMs: (j['durationMs'] as num?)?.toInt() ?? 0,
+        updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class WatchProgressStore {
+  static const String _key = 'watch_progress_v1';
+
+  static Future> loadAll() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_key);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return map.map(
+        (k, v) => MapEntry(k, WatchProgress.fromJson(v as Map<String, dynamic>)),
+      );
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> save(String itemId, Duration pos, Duration dur) async {
+    if (dur.inMilliseconds <= 0) return;
+    final prefs = await SharedPreferences.getInstance();
+    final all = await loadAll();
+    final ratio = pos.inMilliseconds / dur.inMilliseconds;
+    if (ratio >= 0.92) {
+      all.remove(itemId);
+    } else if (pos.inMilliseconds >= 5000) {
+      all[itemId] = WatchProgress(
+        positionMs: pos.inMilliseconds,
+        durationMs: dur.inMilliseconds,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+    } else {
+      return;
+    }
+    final encoded = jsonEncode(all.map((k, v) => MapEntry(k, v.toJson())));
+    await prefs.setString(_key, encoded);
+  }
 }
 
 Future<List<MediaItem>> fetchCatalog() async {
@@ -80,6 +150,12 @@ Future<List<MediaItem>> fetchCatalog() async {
       .toList();
 }
 
+String formatDuration(Duration d) {
+  final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+}
+
 class TemurTvApp extends StatelessWidget {
   const TemurTvApp({super.key});
 
@@ -89,40 +165,42 @@ class TemurTvApp extends StatelessWidget {
       title: 'Temur TV',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF090B10),
+        scaffoldBackgroundColor: const Color(0xFF050507),
         colorScheme: const ColorScheme.dark(
           primary: Color(0xFFE50914),
-          secondary: Color(0xFFF59E0B),
+          secondary: Color(0xFFFF7A00),
         ),
       ),
-      home: const HomeScreen(),
+      home: const MainShell(),
     );
   }
 }
 
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+class MainShell extends StatefulWidget {
+  const MainShell({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<MainShell> createState() => _MainShellState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  final List<String> _categories = const [
-    'Barchasi',
-    'Jonli TV',
-    'Filmlar',
-    'Seriallar',
-  ];
-  String _selectedCategory = 'Barchasi';
+class _MainShellState extends State<MainShell> {
+  int _tabIndex = 0;
   List<MediaItem> _items = [];
+  Map<String, WatchProgress> _progress = {};
   bool _loading = true;
   String? _error;
+  bool _showPremiereBanner = true;
 
   @override
   void initState() {
     super.initState();
     _loadData();
+  }
+
+  Future<void> _loadProgress() async {
+    final p = await WatchProgressStore.loadAll();
+    if (!mounted) return;
+    setState(() => _progress = p);
   }
 
   Future<void> _loadData() async {
@@ -132,9 +210,11 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     try {
       final list = await fetchCatalog();
+      final p = await WatchProgressStore.loadAll();
       if (!mounted) return;
       setState(() {
         _items = list;
+        _progress = p;
         _loading = false;
       });
     } catch (e) {
@@ -146,456 +226,623 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openDetails(MediaItem item) {
-    Navigator.push(
+  Future<void> _openDetails(MediaItem item) async {
+    await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => DetailsScreen(item: item)),
+      MaterialPageRoute(
+        builder: (_) => DetailsScreen(
+          item: item,
+          progress: _progress[item.id],
+        ),
+      ),
     );
+    await _loadProgress();
   }
 
-  void _openPlayer(MediaItem item) {
-    Navigator.push(
+  Future<void> _openPlayer(MediaItem item, {Duration? startPosition}) async {
+    await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => PlayerScreen(item: item)),
+      MaterialPageRoute(
+        builder: (_) => PlayerScreen(item: item, startPosition: startPosition),
+      ),
     );
+    await _loadProgress();
+  }
+
+  List<MediaItem> _unfinishedItems() {
+    final list = _items.where((item) {
+      if (item.isLive) return false;
+      final p = _progress[item.id];
+      return p != null && p.isUnfinished;
+    }).toList();
+    list.sort((a, b) {
+      final ta = _progress[a.id]?.updatedAt ?? 0;
+      final tb = _progress[b.id]?.updatedAt ?? 0;
+      return tb.compareTo(ta);
+    });
+    return list;
   }
 
   @override
   Widget build(BuildContext context) {
-    final liveItems = _items.where((e) => e.category == 'Jonli TV').toList();
-    final movieItems = _items.where((e) => e.category == 'Filmlar').toList();
-    final seriesItems = _items.where((e) => e.category == 'Seriallar').toList();
-    final filteredItems = _selectedCategory == 'Barchasi'
-        ? _items
-        : _items.where((e) => e.category == _selectedCategory).toList();
-
     return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE50914),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Text(
-                      'TEMUR',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.5,
-                        fontSize: 15,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  const Text(
-                    'TV',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 20,
-                      letterSpacing: 1.5,
-                    ),
-                  ),
-                  const Spacer(),
-                  TvFocusable(
-                    borderRadius: 24,
-                    onPressed: _loadData,
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1A1F2B),
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: const Icon(Icons.refresh, size: 22),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TvFocusable(
-                    borderRadius: 24,
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => SearchScreen(items: _items),
-                        ),
-                      );
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1A1F2B),
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: const Icon(Icons.search, size: 22),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: _loading
-                  ? const Center(
-                      child: CircularProgressIndicator(color: Color(0xFFE50914)),
-                    )
-                  : _error != null
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Text(
-                                  'Katalog yuklanmadi.\nSupabase SQL skripti va internetni tekshiring.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: Colors.white70),
-                                ),
-                                const SizedBox(height: 12),
-                                ElevatedButton(
-                                  onPressed: _loadData,
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFFE50914),
-                                  ),
-                                  child: const Text('Qayta urinish'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : _items.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Text(
-                                    'Hozircha film yoki kanal qo\'shilmagan.',
-                                    style: TextStyle(color: Colors.white70),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  ElevatedButton(
-                                    onPressed: _loadData,
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFFE50914),
-                                    ),
-                                    child: const Text('Yangilash'),
-                                  ),
-                                ],
-                              ),
-                            )
-                          : RefreshIndicator(
-                              color: const Color(0xFFE50914),
-                              onRefresh: _loadData,
-                              child: CustomScrollView(
-                                slivers: [
-                                  SliverToBoxAdapter(
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
-                                      child: _HeroBanner(
-                                        item: _items.first,
-                                        onPlay: () => _openPlayer(_items.first),
-                                        onDetails: () => _openDetails(_items.first),
-                                      ),
-                                    ),
-                                  ),
-                                  SliverToBoxAdapter(
-                                    child: SizedBox(
-                                      height: 44,
-                                      child: ListView.separated(
-                                        scrollDirection: Axis.horizontal,
-                                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                                        itemCount: _categories.length,
-                                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                                        itemBuilder: (context, index) {
-                                          final cat = _categories[index];
-                                          final selected = _selectedCategory == cat;
-                                          return TvFocusable(
-                                            borderRadius: 20,
-                                            onPressed: () =>
-                                                setState(() => _selectedCategory = cat),
-                                            child: Container(
-                                              alignment: Alignment.center,
-                                              padding: const EdgeInsets.symmetric(horizontal: 18),
-                                              decoration: BoxDecoration(
-                                                color: selected
-                                                    ? const Color(0xFFE50914)
-                                                    : const Color(0xFF1A1F2B),
-                                                borderRadius: BorderRadius.circular(20),
-                                              ),
-                                              child: Text(
-                                                cat,
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.w600,
-                                                  color: selected ? Colors.white : Colors.white70,
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                  const SliverToBoxAdapter(child: SizedBox(height: 18)),
-                                  if (_selectedCategory == 'Barchasi') ...[
-                                    if (liveItems.isNotEmpty)
-                                      SliverToBoxAdapter(
-                                        child: _MediaRowSection(
-                                          title: 'Jonli TV kanallar',
-                                          items: liveItems,
-                                          isWideCard: true,
-                                          onTapItem: _openPlayer,
-                                        ),
-                                      ),
-                                    if (movieItems.isNotEmpty)
-                                      SliverToBoxAdapter(
-                                        child: _MediaRowSection(
-                                          title: 'Filmlar',
-                                          items: movieItems,
-                                          isWideCard: false,
-                                          onTapItem: _openDetails,
-                                        ),
-                                      ),
-                                    if (seriesItems.isNotEmpty)
-                                      SliverToBoxAdapter(
-                                        child: _MediaRowSection(
-                                          title: 'Seriallar',
-                                          items: seriesItems,
-                                          isWideCard: false,
-                                          onTapItem: _openDetails,
-                                        ),
-                                      ),
-                                  ] else
-                                    SliverPadding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                                      sliver: SliverGrid(
-                                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                                          crossAxisCount:
-                                              MediaQuery.of(context).size.width > 650 ? 4 : 2,
-                                          crossAxisSpacing: 12,
-                                          mainAxisSpacing: 12,
-                                          childAspectRatio:
-                                              _selectedCategory == 'Jonli TV' ? 1.55 : 0.78,
-                                        ),
-                                        delegate: SliverChildBuilderDelegate(
-                                          (context, index) {
-                                            final item = filteredItems[index];
-                                            return _PosterCard(
-                                              item: item,
-                                              isWide: _selectedCategory == 'Jonli TV',
-                                              onTap: () => item.isLive
-                                                  ? _openPlayer(item)
-                                                  : _openDetails(item),
-                                            );
-                                          },
-                                          childCount: filteredItems.length,
-                                        ),
-                                      ),
-                                    ),
-                                  const SliverToBoxAdapter(child: SizedBox(height: 28)),
-                                ],
-                              ),
-                            ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HeroBanner extends StatelessWidget {
-  final MediaItem item;
-  final VoidCallback onPlay;
-  final VoidCallback onDetails;
-
-  const _HeroBanner({
-    required this.item,
-    required this.onPlay,
-    required this.onDetails,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isWide = MediaQuery.of(context).size.width > 650;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        height: isWide ? 240 : 210,
-        width: double.infinity,
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [item.colorStart, item.colorEnd, const Color(0xFF090B10)],
-          ),
-          border: Border.all(color: Colors.white12),
-        ),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (item.posterUrl.isNotEmpty)
-              Image.network(
-                item.posterUrl,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-              ),
-            Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x33000000), Color(0xCC090B10)],
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE50914),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      item.isLive ? 'JONLI EFIR' : 'YANGI QO\'SHILDI',
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: isWide ? 30 : 24,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${item.year} • ${item.quality} • ★ ${item.rating}',
-                    style: const TextStyle(color: Colors.white70, fontSize: 13),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      TvFocusable(
-                        borderRadius: 10,
-                        onPressed: onPlay,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE50914),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.play_arrow, size: 20),
-                              SizedBox(width: 4),
-                              Text('Tomosha qilish', style: TextStyle(fontWeight: FontWeight.bold)),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      TvFocusable(
-                        borderRadius: 10,
-                        onPressed: onDetails,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.white12,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Text('Batafsil', style: TextStyle(fontWeight: FontWeight.w600)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MediaRowSection extends StatelessWidget {
-  final String title;
-  final List<MediaItem> items;
-  final bool isWideCard;
-  final ValueChanged<MediaItem> onTapItem;
-
-  const _MediaRowSection({
-    required this.title,
-    required this.items,
-    required this.isWideCard,
-    required this.onTapItem,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: const Color(0xFF050507),
+      body: Stack(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: isWideCard ? 132 : 198,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: items.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 12),
-              itemBuilder: (context, index) {
-                final item = items[index];
-                return SizedBox(
-                  width: isWideCard ? 225 : 140,
-                  child: _PosterCard(
-                    item: item,
-                    isWide: isWideCard,
-                    onTap: () => onTapItem(item),
-                  ),
-                );
-              },
+          Positioned.fill(child: _buildCurrentTab()),
+          Positioned(
+            left: 14,
+            right: 14,
+            bottom: 14,
+            child: SafeArea(
+              top: false,
+              child: _FloatingBottomNav(
+                currentIndex: _tabIndex,
+                onChanged: (i) => setState(() => _tabIndex = i),
+              ),
             ),
           ),
         ],
       ),
     );
   }
+
+  Widget _buildCurrentTab() {
+    if (_tabIndex == 1) {
+      return SearchTab(
+        items: _items,
+        onOpen: (item) => item.isLive ? _openPlayer(item) : _openDetails(item),
+      );
+    }
+    if (_tabIndex == 2) {
+      final collection = _items.where((e) => !e.isLive).toList();
+      return GridTab(
+        title: "To'plam",
+        items: collection,
+        isLiveGrid: false,
+        onRefresh: _loadData,
+        onOpen: _openDetails,
+      );
+    }
+    if (_tabIndex == 3) {
+      final tv = _items.where((e) => e.isLive || e.category == 'Jonli TV').toList();
+      return GridTab(
+        title: 'Jonli TV',
+        items: tv,
+        isLiveGrid: true,
+        onRefresh: _loadData,
+        onOpen: _openPlayer,
+      );
+    }
+    if (_tabIndex == 4) {
+      return ProfileTab(
+        totalItems: _items.length,
+        movieCount: _items.where((e) => e.category == 'Filmlar').length,
+        tvCount: _items.where((e) => e.isLive || e.category == 'Jonli TV').length,
+        onRefresh: _loadData,
+      );
+    }
+    return _buildHomeTab();
+  }
+
+  Widget _buildHomeTab() {
+    if (_loading) {
+      return const Center(
+        child: CircularProgressIndicator(color: Color(0xFFE50914)),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Katalog yuklanmadi.\nInternet va Supabase sozlamasini tekshiring.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: _loadData,
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+              child: const Text('Qayta urinish'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_items.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text("Hozircha film yoki kanal qo'shilmagan."),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: _loadData,
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
+              child: const Text('Yangilash'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final featured = _items.first;
+    final movies = _items.where((e) => e.category == 'Filmlar').toList();
+    final continueItems = _unfinishedItems();
+
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        color: const Color(0xFFE50914),
+        onRefresh: _loadData,
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 110),
+          children: [
+            // 1. Markazdagi TEMUR.TV logotipi
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: const Icon(
+                      Icons.play_arrow_rounded,
+                      color: Color(0xFF050507),
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'TEMUR.TV',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // 2. Gradient halqali Stories qatori
+            SizedBox(
+              height: 108,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                itemCount: _items.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final item = _items[index];
+                  return TvFocusable(
+                    borderRadius: 40,
+                    onPressed: () => item.isLive ? _openPlayer(item) : _openDetails(item),
+                    child: SizedBox(
+                      width: 74,
+                      child: Column(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(2.8),
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                colors: [Color(0xFFFF8C00), Color(0xFFFF1E56)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF050507),
+                                shape: BoxShape.circle,
+                              ),
+                              child: ClipOval(
+                                child: SizedBox(
+                                  width: 62,
+                                  height: 62,
+                                  child: item.posterUrl.isNotEmpty
+                                      ? Image.network(
+                                          item.posterUrl,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => Container(
+                                            color: const Color(0xFF3A3A3D),
+                                            child: Icon(
+                                              item.isLive ? Icons.live_tv : Icons.movie,
+                                              color: Colors.white54,
+                                            ),
+                                          ),
+                                        )
+                                      : Container(
+                                          color: const Color(0xFF3A3A3D),
+                                          child: Icon(
+                                            item.isLive ? Icons.live_tv : Icons.movie,
+                                            color: Colors.white54,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 11.5, color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            // 3. Keng banner + ostida nom paneli
+            TvFocusable(
+              borderRadius: 0,
+              onPressed: () => featured.isLive ? _openPlayer(featured) : _openDetails(featured),
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: 205,
+                    width: double.infinity,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [featured.colorStart, featured.colorEnd],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                          ),
+                        ),
+                        if (featured.posterUrl.isNotEmpty)
+                          Image.network(
+                            featured.posterUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+                    color: const Color(0xFF18181C),
+                    child: Text(
+                      featured.title,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // 4. "Davom eting" — faqat oxirigacha ko'rib tugatilmagan filmlar
+            if (continueItems.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14),
+                child: Text(
+                  'Davom eting',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 120,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  itemCount: continueItems.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (context, index) {
+                    final item = continueItems[index];
+                    final prog = _progress[item.id]!;
+                    final posText = formatDuration(Duration(milliseconds: prog.positionMs));
+                    return SizedBox(
+                      width: 192,
+                      child: TvFocusable(
+                        borderRadius: 10,
+                        onPressed: () => _openPlayer(
+                          item,
+                          startPosition: Duration(milliseconds: prog.positionMs),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [item.colorStart, item.colorEnd],
+                                  ),
+                                ),
+                              ),
+                              if (item.posterUrl.isNotEmpty)
+                                Image.network(
+                                  item.posterUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                ),
+                              Container(
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [Color(0x22000000), Color(0xCC000000)],
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                top: 8,
+                                left: 8,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    posText,
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                top: 8,
+                                right: 8,
+                                child: Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: const Icon(Icons.play_arrow, size: 18, color: Colors.white),
+                                ),
+                              ),
+                              Positioned(
+                                left: 8,
+                                right: 8,
+                                bottom: 10,
+                                child: Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  height: 3,
+                                  color: Colors.white24,
+                                  child: FractionallySizedBox(
+                                    alignment: Alignment.centerLeft,
+                                    widthFactor: prog.ratio,
+                                    child: Container(color: const Color(0xFFE50914)),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+
+            // 5. Premyera banner kartochkasi
+            if (_showPremiereBanner)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 18, 14, 6),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF171214),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFF4A191D)),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE50914),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(Icons.local_fire_department, color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              "Premyerani o'tkazib yubormang",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Bugungi premyera hali efirda',
+                              style: TextStyle(fontSize: 12.5, color: Colors.white60),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white60),
+                        onPressed: () => setState(() => _showPremiereBanner = false),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            // 6. Janrlar qatori
+            const Padding(
+              padding: EdgeInsets.fromLTRB(14, 16, 14, 10),
+              child: Text(
+                'Janrlar',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+            ),
+            SizedBox(
+              height: 76,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                children: [
+                  _GenreCard(
+                    title: 'Filmlar',
+                    color: const Color(0xFF7F1D1D),
+                    onTap: () => setState(() => _tabIndex = 2),
+                  ),
+                  const SizedBox(width: 10),
+                  _GenreCard(
+                    title: 'Seriallar',
+                    color: const Color(0xFF4C1D95),
+                    onTap: () => setState(() => _tabIndex = 2),
+                  ),
+                  const SizedBox(width: 10),
+                  _GenreCard(
+                    title: 'Jonli TV',
+                    color: const Color(0xFF1E3A8A),
+                    onTap: () => setState(() => _tabIndex = 3),
+                  ),
+                  const SizedBox(width: 10),
+                  _GenreCard(
+                    title: 'Qidiruv',
+                    color: const Color(0xFF065F46),
+                    onTap: () => setState(() => _tabIndex = 1),
+                  ),
+                ],
+              ),
+            ),
+
+            // 7. Tarjima kinolar / Filmlar bo'limi
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 22, 14, 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Tarjima kinolar',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  ),
+                  GestureDetector(
+                    onTap: () => setState(() => _tabIndex = 2),
+                    child: const Text(
+                      "Barchasini ko'rish →",
+                      style: TextStyle(fontSize: 13, color: Colors.white60),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (movies.isNotEmpty)
+              SizedBox(
+                height: 185,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  itemCount: movies.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (context, index) {
+                    final item = movies[index];
+                    return SizedBox(
+                      width: 130,
+                      child: TvFocusable(
+                        borderRadius: 12,
+                        onPressed: () => _openDetails(item),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [item.colorStart, item.colorEnd],
+                                  ),
+                                ),
+                              ),
+                              if (item.posterUrl.isNotEmpty)
+                                Image.network(
+                                  item.posterUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                ),
+                              Container(
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [Color(0x11000000), Color(0xCC000000)],
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left: 8,
+                                right: 8,
+                                bottom: 8,
+                                child: Text(
+                                  item.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _PosterCard extends StatelessWidget {
-  final MediaItem item;
-  final bool isWide;
+class _GenreCard extends StatelessWidget {
+  final String title;
+  final Color color;
   final VoidCallback onTap;
 
-  const _PosterCard({
-    required this.item,
-    required this.isWide,
+  const _GenreCard({
+    required this.title,
+    required this.color,
     required this.onTap,
   });
 
@@ -604,100 +851,352 @@ class _PosterCard extends StatelessWidget {
     return TvFocusable(
       borderRadius: 14,
       onPressed: onTap,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+      child: Container(
+        width: 128,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          gradient: LinearGradient(
+            colors: [color, const Color(0xFF141418)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          border: Border.all(color: Colors.white12),
+        ),
+        child: Text(
+          title,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+      ),
+    );
+  }
+}
+
+class _FloatingBottomNav extends StatelessWidget {
+  final int currentIndex;
+  final ValueChanged<int> onChanged;
+
+  const _FloatingBottomNav({
+    required this.currentIndex,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final items = const [
+      (Icons.home_outlined, Icons.home_rounded, 'Asosiy'),
+      (Icons.search, Icons.search, 'Qidiruv'),
+      (Icons.layers_outlined, Icons.layers, "To'plam"),
+      (Icons.tv_outlined, Icons.tv, 'TV'),
+      (Icons.person_outline, Icons.person, 'Profil'),
+    ];
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(36),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
         child: Container(
+          height: 68,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [item.colorStart, item.colorEnd],
+            color: const Color(0xBB181A20),
+            borderRadius: BorderRadius.circular(36),
+            border: Border.all(color: Colors.white24),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: List.generate(items.length, (i) {
+              final active = currentIndex == i;
+              final entry = items[i];
+              return Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onChanged(i),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: active ? Colors.white : Colors.white38,
+                            width: active ? 1.8 : 1.0,
+                          ),
+                          color: active ? const Color(0x28FFFFFF) : Colors.transparent,
+                        ),
+                        child: Icon(
+                          active ? entry.$2 : entry.$1,
+                          size: 19,
+                          color: active ? Colors.white : Colors.white60,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        entry.$3,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                          color: active ? Colors.white : Colors.white60,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SearchTab extends StatefulWidget {
+  final List<MediaItem> items;
+  final ValueChanged<MediaItem> onOpen;
+
+  const SearchTab({super.key, required this.items, required this.onOpen});
+
+  @override
+  State<SearchTab> createState() => _SearchTabState();
+}
+
+class _SearchTabState extends State<SearchTab> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final results = widget.items
+        .where((e) => e.title.toLowerCase().contains(_query.toLowerCase()))
+        .toList();
+
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: TextField(
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                hintText: 'Film yoki kanal qidiring...',
+                prefixIcon: const Icon(Icons.search),
+                filled: true,
+                fillColor: const Color(0xFF15161C),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
             ),
           ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (item.posterUrl.isNotEmpty)
-                Image.network(
-                  item.posterUrl,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          Expanded(
+            child: results.isEmpty
+                ? const Center(
+                    child: Text('Hech narsa topilmadi', style: TextStyle(color: Colors.white54)),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 110),
+                    itemCount: results.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (context, i) {
+                      final item = results[i];
+                      return ListTile(
+                        tileColor: const Color(0xFF15161C),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        leading: Icon(
+                          item.isLive ? Icons.live_tv : Icons.movie,
+                          color: const Color(0xFFE50914),
+                        ),
+                        title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('${item.category} • ${item.quality}'),
+                        onTap: () => widget.onOpen(item),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class GridTab extends StatelessWidget {
+  final String title;
+  final List<MediaItem> items;
+  final bool isLiveGrid;
+  final Future<void> Function() onRefresh;
+  final ValueChanged<MediaItem> onOpen;
+
+  const GridTab({
+    super.key,
+    required this.title,
+    required this.items,
+    required this.isLiveGrid,
+    required this.onRefresh,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        color: const Color(0xFFE50914),
+        onRefresh: onRefresh,
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                child: Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+              ),
+            ),
+            if (items.isEmpty)
+              const SliverFillRemaining(
+                child: Center(
+                  child: Text("Hozircha ma'lumot yo'q", style: TextStyle(color: Colors.white54)),
                 ),
-              Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0x22000000), Color(0xCC000000)],
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 110),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: MediaQuery.of(context).size.width > 650 ? 4 : 2,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: isLiveGrid ? 1.5 : 0.78,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, i) {
+                      final item = items[i];
+                      return TvFocusable(
+                        borderRadius: 12,
+                        onPressed: () => onOpen(item),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [item.colorStart, item.colorEnd],
+                                  ),
+                                ),
+                              ),
+                              if (item.posterUrl.isNotEmpty)
+                                Image.network(
+                                  item.posterUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                ),
+                              Container(
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [Color(0x11000000), Color(0xCC000000)],
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left: 8,
+                                right: 8,
+                                bottom: 8,
+                                child: Text(
+                                  item.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                    childCount: items.length,
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        if (item.isLive)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFE50914),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.circle, size: 7, color: Colors.white),
-                                SizedBox(width: 4),
-                                Text('JONLI', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                          )
-                        else
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              '★ ${item.rating}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFFF59E0B),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        Text(item.quality, style: const TextStyle(fontSize: 11, color: Colors.white70)),
-                      ],
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          item.isLive ? Icons.live_tv : Icons.play_circle_fill,
-                          size: isWide ? 28 : 34,
-                          color: Colors.white,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          item.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                    ),
-                  ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ProfileTab extends StatelessWidget {
+  final int totalItems;
+  final int movieCount;
+  final int tvCount;
+  final Future<void> Function() onRefresh;
+
+  const ProfileTab({
+    super.key,
+    required this.totalItems,
+    required this.movieCount,
+    required this.tvCount,
+    required this.onRefresh,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 110),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Profil', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF15161C),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Row(
+                children: [
+                  const CircleAvatar(
+                    radius: 26,
+                    backgroundColor: Color(0xFFE50914),
+                    child: Icon(Icons.person, color: Colors.white, size: 28),
+                  ),
+                  const SizedBox(width: 14),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('TEMUR.TV', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      Text(
+                        'Jami: $totalItems  •  Filmlar: $movieCount  •  TV: $tvCount',
+                        style: const TextStyle(color: Colors.white60, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: onRefresh,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Katalogni yangilash'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFE50914),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -706,11 +1205,15 @@ class _PosterCard extends StatelessWidget {
 
 class DetailsScreen extends StatelessWidget {
   final MediaItem item;
+  final WatchProgress? progress;
 
-  const DetailsScreen({super.key, required this.item});
+  const DetailsScreen({super.key, required this.item, this.progress});
 
   @override
   Widget build(BuildContext context) {
+    final canResume = progress != null && progress!.isUnfinished;
+    final resumePos = canResume ? Duration(milliseconds: progress!.positionMs) : null;
+
     return Scaffold(
       appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0),
       body: Padding(
@@ -721,13 +1224,11 @@ class DetailsScreen extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(18),
               child: Container(
-                height: 200,
+                height: 210,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [item.colorStart, item.colorEnd],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
                   ),
                 ),
                 child: Stack(
@@ -746,7 +1247,7 @@ class DetailsScreen extends StatelessWidget {
                         alignment: Alignment.bottomLeft,
                         child: Text(
                           item.title,
-                          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
                         ),
                       ),
                     ),
@@ -761,8 +1262,8 @@ class DetailsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              item.description.isEmpty ? 'Tavsif qo\'shilmagan.' : item.description,
-              style: const TextStyle(fontSize: 15, height: 1.5, color: Colors.white),
+              item.description.isEmpty ? "Tavsif qo'shilmagan." : item.description,
+              style: const TextStyle(fontSize: 15, height: 1.5),
             ),
             const SizedBox(height: 24),
             TvFocusable(
@@ -770,7 +1271,9 @@ class DetailsScreen extends StatelessWidget {
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => PlayerScreen(item: item)),
+                  MaterialPageRoute(
+                    builder: (_) => PlayerScreen(item: item, startPosition: resumePos),
+                  ),
                 );
               },
               child: Container(
@@ -780,12 +1283,17 @@ class DetailsScreen extends StatelessWidget {
                   color: const Color(0xFFE50914),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.play_arrow, size: 24),
-                    SizedBox(width: 6),
-                    Text('Tomosha qilish', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    const Icon(Icons.play_arrow, size: 24),
+                    const SizedBox(width: 6),
+                    Text(
+                      canResume
+                          ? 'Davom ettirish (${formatDuration(resumePos!)})'
+                          : 'Tomosha qilish',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ],
                 ),
               ),
@@ -793,80 +1301,6 @@ class DetailsScreen extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class SearchScreen extends StatefulWidget {
-  final List<MediaItem> items;
-
-  const SearchScreen({super.key, required this.items});
-
-  @override
-  State<SearchScreen> createState() => _SearchScreenState();
-}
-
-class _SearchScreenState extends State<SearchScreen> {
-  final TextEditingController _controller = TextEditingController();
-  String _query = '';
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final results = widget.items
-        .where((item) => item.title.toLowerCase().contains(_query.toLowerCase()))
-        .toList();
-
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF090B10),
-        title: TextField(
-          controller: _controller,
-          autofocus: true,
-          onChanged: (v) => setState(() => _query = v),
-          decoration: const InputDecoration(
-            hintText: 'Film yoki kanal qidiring...',
-            border: InputBorder.none,
-          ),
-        ),
-      ),
-      body: results.isEmpty
-          ? const Center(
-              child: Text('Hech narsa topilmadi', style: TextStyle(color: Colors.white54)),
-            )
-          : ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: results.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final item = results[index];
-                return ListTile(
-                  tileColor: const Color(0xFF141821),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  leading: Icon(
-                    item.isLive ? Icons.live_tv : Icons.movie,
-                    color: const Color(0xFFE50914),
-                  ),
-                  title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text('${item.category} • ${item.quality}'),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => item.isLive
-                            ? PlayerScreen(item: item)
-                            : DetailsScreen(item: item),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
     );
   }
 }
@@ -913,7 +1347,7 @@ class _TvFocusableState extends State<TvFocusable> {
               borderRadius: BorderRadius.circular(widget.borderRadius),
               border: Border.all(
                 color: _focused ? Colors.white : Colors.transparent,
-                width: 2.5,
+                width: 2.2,
               ),
             ),
             child: widget.child,
@@ -926,8 +1360,9 @@ class _TvFocusableState extends State<TvFocusable> {
 
 class PlayerScreen extends StatefulWidget {
   final MediaItem item;
+  final Duration? startPosition;
 
-  const PlayerScreen({super.key, required this.item});
+  const PlayerScreen({super.key, required this.item, this.startPosition});
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -938,6 +1373,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _error = false;
   bool _showControls = true;
   Timer? _hideTimer;
+  Timer? _saveTimer;
 
   @override
   void initState() {
@@ -955,15 +1391,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final c = VideoPlayerController.networkUrl(Uri.parse(widget.item.streamUrl));
     _controller = c;
     c.addListener(_onPlayerUpdate);
-    c.initialize().then((_) {
+    c.initialize().then((_) async {
       if (!mounted) return;
-      c.play();
+      final start = widget.startPosition;
+      if (start != null && !widget.item.isLive && start < c.value.duration) {
+        await c.seekTo(start);
+      }
+      await c.play();
       _startHideTimer();
+      if (!widget.item.isLive) {
+        _saveTimer?.cancel();
+        _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _persistProgress());
+      }
       setState(() {});
     }).catchError((_) {
       if (!mounted) return;
       setState(() => _error = true);
     });
+  }
+
+  void _persistProgress() {
+    final c = _controller;
+    if (widget.item.isLive || c == null || !c.value.isInitialized) return;
+    WatchProgressStore.save(widget.item.id, c.value.position, c.value.duration);
   }
 
   void _onPlayerUpdate() {
@@ -989,6 +1439,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (c == null || !c.value.isInitialized) return;
     if (c.value.isPlaying) {
       c.pause();
+      _persistProgress();
       setState(() => _showControls = true);
     } else {
       c.play();
@@ -1005,19 +1456,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ? Duration.zero
         : (target > c.value.duration ? c.value.duration : target);
     c.seekTo(clamped);
+    _persistProgress();
     setState(() => _showControls = true);
     _startHideTimer();
   }
 
-  String _fmt(Duration d) {
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
-  }
-
   @override
   void dispose() {
+    _saveTimer?.cancel();
     _hideTimer?.cancel();
+    _persistProgress();
     _controller?.removeListener(_onPlayerUpdate);
     _controller?.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -1097,7 +1545,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     children: [
                       IconButton(
                         icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
-                        onPressed: () => Navigator.pop(context),
+                        onPressed: () {
+                          _persistProgress();
+                          Navigator.pop(context);
+                        },
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -1157,7 +1608,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     bottom: 14,
                     child: Row(
                       children: [
-                        Text(_fmt(pos), style: const TextStyle(fontSize: 12)),
+                        Text(formatDuration(pos), style: const TextStyle(fontSize: 12)),
                         Expanded(
                           child: Slider(
                             activeColor: const Color(0xFFE50914),
@@ -1166,11 +1617,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             max: dur.inSeconds.toDouble(),
                             onChanged: (v) {
                               c.seekTo(Duration(seconds: v.toInt()));
+                              _persistProgress();
                               _startHideTimer();
                             },
                           ),
                         ),
-                        Text(_fmt(dur), style: const TextStyle(fontSize: 12)),
+                        Text(formatDuration(dur), style: const TextStyle(fontSize: 12)),
                       ],
                     ),
                   ),
