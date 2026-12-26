@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -8,43 +9,52 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 const String supabaseUrl = 'https://txnopujjrihrxptstolo.supabase.co';
-const String supabaseKey = 'sb_publishable__iTh91eOVkFwS5J5j3k3kw_btpRE-ec';
+const String supabasePublishableKey =
+    'sb_publishable__iTh91eOVkFwS5J5j3k3kw_btpRE-ec';
 
-class TvCountry {
-  final String code;
-  final String name;
-  final String flag;
-
-  const TvCountry(this.code, this.name, this.flag);
-}
-
-const List<TvCountry> tvCountries = [
-  TvCountry('own', "O'z kanallarim", '⭐'),
-  TvCountry('uz', "O'zbekiston", '🇺🇿'),
-  TvCountry('ru', 'Rossiya', '🇷🇺'),
-  TvCountry('tr', 'Turkiya', '🇹🇷'),
-  TvCountry('kz', "Qozog'iston", '🇰🇿'),
-  TvCountry('tj', 'Tojikiston', '🇹🇯'),
-  TvCountry('kg', "Qirg'iziston", '🇰🇬'),
-  TvCountry('az', 'Ozarbayjon', '🇦🇿'),
-  TvCountry('us', 'AQSh', '🇺🇸'),
-  TvCountry('uk', 'Buyuk Britaniya', '🇬🇧'),
-  TvCountry('de', 'Germaniya', '🇩🇪'),
-  TvCountry('kr', 'Janubiy Koreya', '🇰🇷'),
-  TvCountry('jp', 'Yaponiya', '🇯🇵'),
-  TvCountry('fr', 'Fransiya', '🇫🇷'),
-  TvCountry('ae', 'BAA', '🇦🇪'),
-  TvCountry('in', 'Hindiston', '🇮🇳'),
-  TvCountry('sa', 'Saudiya', '🇸🇦'),
-  TvCountry('cn', 'Xitoy', '🇨🇳'),
-  TvCountry('br', 'Braziliya', '🇧🇷'),
-  TvCountry('it', 'Italiya', '🇮🇹'),
-  TvCountry('es', 'Ispaniya', '🇪🇸'),
-];
+const Color kBg = Color(0xFF000000);
+const Color kSurface = Color(0xFF141417);
+const Color kCard = Color(0xFF1C1C21);
+const Color kRed = Color(0xFFE50914);
+const Color kBorder = Color(0xFF26262C);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: Colors.black,
+      systemNavigationBarIconBrightness: Brightness.light,
+    ),
+  );
   runApp(const TemurTvApp());
+}
+
+class TemurTvApp extends StatelessWidget {
+  const TemurTvApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Temur TV',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark().copyWith(
+        scaffoldBackgroundColor: kBg,
+        colorScheme: const ColorScheme.dark(
+          primary: kRed,
+          secondary: kRed,
+          surface: kSurface,
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: kBg,
+          elevation: 0,
+          centerTitle: true,
+        ),
+      ),
+      home: const AppBootstrapScreen(),
+    );
+  }
 }
 
 class MediaItem {
@@ -58,6 +68,7 @@ class MediaItem {
   final String streamUrl;
   final String posterUrl;
   final bool isLive;
+  final DateTime? createdAt;
 
   const MediaItem({
     required this.id,
@@ -68,8 +79,9 @@ class MediaItem {
     required this.quality,
     required this.description,
     required this.streamUrl,
-    this.posterUrl = '',
-    this.isLive = false,
+    required this.posterUrl,
+    required this.isLive,
+    this.createdAt,
   });
 
   factory MediaItem.fromJson(Map<String, dynamic> j) {
@@ -84,65 +96,68 @@ class MediaItem {
       streamUrl: (j['stream_url'] ?? '').toString(),
       posterUrl: (j['poster_url'] ?? '').toString(),
       isLive: j['is_live'] == true,
+      createdAt: j['created_at'] != null
+          ? DateTime.tryParse(j['created_at'].toString())
+          : null,
     );
   }
 
-  Color get colorStart {
-    switch (category) {
-      case 'Jonli TV':
-        return const Color(0xFF1D4ED8);
-      case 'Seriallar':
-        return const Color(0xFF6D28D9);
-      default:
-        return const Color(0xFF3F3F46);
-    }
+  bool get isFreshPremiere {
+    if (isLive || createdAt == null) return false;
+    final diff = DateTime.now().toUtc().difference(createdAt!.toUtc());
+    return diff.inHours < 72 && !diff.isNegative;
   }
-
-  Color get colorEnd => const Color(0xFF141418);
 }
 
 class WatchProgress {
+  final String itemId;
   final int positionMs;
   final int durationMs;
-  final int updatedAt;
+  final int updatedAtMs;
 
   const WatchProgress({
+    required this.itemId,
     required this.positionMs,
     required this.durationMs,
-    required this.updatedAt,
+    required this.updatedAtMs,
   });
 
-  double get ratio =>
-      durationMs > 0 ? (positionMs / durationMs).clamp(0.0, 1.0) : 0.0;
+  double get ratio => durationMs <= 0 ? 0.0 : (positionMs / durationMs).clamp(0.0, 1.0);
 
-  bool get isUnfinished =>
-      durationMs > 0 && positionMs >= 5000 && ratio < 0.92;
+  bool get isUnfinished => durationMs > 0 && positionMs >= 5000 && ratio < 0.92;
 
   Map<String, dynamic> toJson() => {
         'positionMs': positionMs,
         'durationMs': durationMs,
-        'updatedAt': updatedAt,
+        'updatedAtMs': updatedAtMs,
       };
 
-  factory WatchProgress.fromJson(Map<String, dynamic> j) => WatchProgress(
-        positionMs: (j['positionMs'] as num?)?.toInt() ?? 0,
-        durationMs: (j['durationMs'] as num?)?.toInt() ?? 0,
-        updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
-      );
+  factory WatchProgress.fromJson(String id, Map<String, dynamic> j) {
+    return WatchProgress(
+      itemId: id,
+      positionMs: (j['positionMs'] as num?)?.toInt() ?? 0,
+      durationMs: (j['durationMs'] as num?)?.toInt() ?? 0,
+      updatedAtMs: (j['updatedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
 
 class WatchProgressStore {
   static const String _key = 'watch_progress_v1';
 
-      static Future<dynamic> loadAll() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_key);
-    if (raw == null || raw.isEmpty) return {};
+  static Future> loadAll() async {
     try {
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      return map.map(
-        (k, v) => MapEntry(k, WatchProgress.fromJson(v as Map<String, dynamic>)),
-      );
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_key);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final map = <String, WatchProgress>{};
+      decoded.forEach((k, v) {
+        if (v is Map<String, dynamic>) {
+          map[k] = WatchProgress.fromJson(k, v);
+        }
+      });
+      return map;
     } catch (_) {
       return {};
     }
@@ -150,744 +165,802 @@ class WatchProgressStore {
 
   static Future<void> save(String itemId, Duration pos, Duration dur) async {
     if (dur.inMilliseconds <= 0) return;
-    final prefs = await SharedPreferences.getInstance();
-    final all = await loadAll();
-    final ratio = pos.inMilliseconds / dur.inMilliseconds;
-    if (ratio >= 0.92) {
-      all.remove(itemId);
-    } else if (pos.inMilliseconds >= 5000) {
+    try {
+      final all = await loadAll();
+      final posMs = pos.inMilliseconds.clamp(0, dur.inMilliseconds);
       all[itemId] = WatchProgress(
-        positionMs: pos.inMilliseconds,
+        itemId: itemId,
+        positionMs: posMs,
         durationMs: dur.inMilliseconds,
-        updatedAt: DateTime.now().millisecondsSinceEpoch,
+        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
+      final encoded = <String, dynamic>{};
+      all.forEach((k, v) => encoded[k] = v.toJson());
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_key, jsonEncode(encoded));
+    } catch (_) {}
+  }
+
+  static Future<void> clearAll() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key);
+  }
+}
+
+class FavoritesStore {
+  static const String _key = 'favorites_v1';
+
+  static Future<Set<String>> loadAll() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_key) ?? <String>[];
+      return list.toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  static Future<bool> toggle(String itemId) async {
+    final all = await loadAll();
+    bool added;
+    if (all.contains(itemId)) {
+      all.remove(itemId);
+      added = false;
     } else {
-      return;
+      all.add(itemId);
+      added = true;
     }
-    final encoded = jsonEncode(all.map((k, v) => MapEntry(k, v.toJson())));
-    await prefs.setString(_key, encoded);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_key, all.toList());
+    return added;
   }
 }
 
-Future<List<MediaItem>> fetchCatalog() async {
-  final uri = Uri.parse('$supabaseUrl/rest/v1/media_items?select=*&order=id.desc');
-  final res = await http.get(uri, headers: {'apikey': supabaseKey});
-  if (res.statusCode != 200) {
-    throw Exception('Server xatosi: ${res.statusCode}');
-  }
-  final List data = jsonDecode(utf8.decode(res.bodyBytes)) as List;
-  return data
-      .map((e) => MediaItem.fromJson(e as Map<String, dynamic>))
-      .where((item) => item.streamUrl.isNotEmpty)
-      .toList();
-}
-
-Future<List<MediaItem>> fetchCountryChannels(String countryCode) async {
-  final uri = Uri.parse('https://iptv-org.github.io/iptv/countries/$countryCode.m3u');
-  final res = await http.get(uri).timeout(const Duration(seconds: 20));
-  if (res.statusCode != 200) {
-    throw Exception('Kanal ro\'yxati topilmadi (${res.statusCode})');
-  }
-  final content = utf8.decode(res.bodyBytes, allowMalformed: true);
-  final lines = const LineSplitter().convert(content);
-  final logoRegex = RegExp(r'tvg-logo="([^"]*)"');
-  final List<MediaItem> result = [];
-
-  String pendingName = '';
-  String pendingLogo = '';
-
-  for (final raw in lines) {
-    final line = raw.trim();
-    if (line.isEmpty) continue;
-    if (line.startsWith('#EXTINF')) {
-      final commaIdx = line.lastIndexOf(',');
-      pendingName = commaIdx >= 0 ? line.substring(commaIdx + 1).trim() : 'TV Kanal';
-      final match = logoRegex.firstMatch(line);
-      pendingLogo = match != null ? (match.group(1) ?? '').trim() : '';
-    } else if (!line.startsWith('#') &&
-        (line.startsWith('http://') || line.startsWith('https://'))) {
-      if (pendingName.isNotEmpty) {
-        result.add(MediaItem(
-          id: 'tv_${countryCode}_${result.length}',
-          title: pendingName,
-          category: 'Jonli TV',
-          year: 'LIVE',
-          rating: countryCode.toUpperCase(),
-          quality: 'HLS',
-          description: '',
-          streamUrl: line,
-          posterUrl: pendingLogo,
-          isLive: true,
-        ));
+class SupabaseApi {
+  static Future<List<MediaItem>> fetchMedia() async {
+    try {
+      final uri = Uri.parse('$supabaseUrl/rest/v1/media_items?select=*&order=id.desc');
+      final res = await http.get(
+        uri,
+        headers: {
+          'apikey': supabasePublishableKey,
+          'Accept': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 12));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(res.bodyBytes));
+        if (data is List) {
+          return data
+              .whereType>()
+              .map((e) => MediaItem.fromJson(e))
+              .where((e) => e.streamUrl.trim().isNotEmpty)
+              .toList();
+        }
       }
-      pendingName = '';
-      pendingLogo = '';
+    } catch (_) {}
+    return <MediaItem>[];
+  }
+}
+
+class TvCountry {
+  final String code;
+  final String name;
+  final String flag;
+
+  const TvCountry(this.code, this.name, this.flag);
+}
+
+const List<TvCountry> kTvCountries = [
+  TvCountry('own', "O'z kanallarim", '⭐'),
+  TvCountry('uz', "O'zbekiston", '🇺🇿'),
+  TvCountry('ru', 'Rossiya', '🇷🇺'),
+  TvCountry('tr', 'Turkiya', '🇹🇷'),
+  TvCountry('kz', "Qozog'iston", '🇰🇿'),
+  TvCountry('tj', 'Tojikiston', '🇹🇯'),
+  TvCountry('kg', "Qirg'iziston", '🇰🇬'),
+  TvCountry('az', 'Ozarbayjon', '🇦🇿'),
+  TvCountry('us', 'AQSH', '🇺🇸'),
+  TvCountry('uk', 'Buyuk Britaniya', '🇬🇧'),
+  TvCountry('de', 'Germaniya', '🇩🇪'),
+  TvCountry('kr', 'Koreya', '🇰🇷'),
+  TvCountry('jp', 'Yaponiya', '🇯🇵'),
+  TvCountry('fr', 'Fransiya', '🇫🇷'),
+  TvCountry('ae', 'BAA', '🇦🇪'),
+  TvCountry('in', 'Hindiston', '🇮🇳'),
+  TvCountry('sa', 'Saudiya Arabistoni', '🇸🇦'),
+  TvCountry('cn', 'Xitoy', '🇨🇳'),
+  TvCountry('br', 'Braziliya', '🇧🇷'),
+  TvCountry('it', 'Italiya', '🇮🇹'),
+  TvCountry('es', 'Ispaniya', '🇪🇸'),
+];
+
+class IptvLoader {
+  static final Map<String, List<MediaItem>> _cache = {};
+
+  static Future<List<MediaItem>> loadCountry(TvCountry country) async {
+    if (_cache.containsKey(country.code)) return _cache[country.code]!;
+    try {
+      final url = 'https://iptv-org.github.io/iptv/countries/${country.code}.m3u';
+      final res = await http
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return <MediaItem>[];
+      final text = utf8.decode(res.bodyBytes, allowMalformed: true);
+      final lines = text.split('\n');
+      final items = <MediaItem>[];
+      String pendingName = '';
+      String pendingLogo = '';
+      int idx = 0;
+
+      for (final raw in lines) {
+        final line = raw.trim();
+        if (line.startsWith('#EXTINF:')) {
+          final logoMatch = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line);
+          pendingLogo = logoMatch?.group(1) ?? '';
+          final commaIdx = line.lastIndexOf(',');
+          pendingName =
+              commaIdx != -1 ? line.substring(commaIdx + 1).trim() : 'TV Kanal';
+        } else if (line.isNotEmpty && !line.startsWith('#')) {
+          idx++;
+          items.add(
+            MediaItem(
+              id: 'iptv_${country.code}_$idx',
+              title: pendingName.isEmpty ? 'TV Kanal $idx' : pendingName,
+              category: country.name,
+              year: 'LIVE',
+              rating: 'TV',
+              quality: 'LIVE',
+              description: '${country.name} jonli telekanali',
+              streamUrl: line,
+              posterUrl: pendingLogo,
+              isLive: true,
+            ),
+          );
+          pendingName = '';
+          pendingLogo = '';
+        }
+      }
+      _cache[country.code] = items;
+      return items;
+    } catch (_) {
+      return <MediaItem>[];
     }
   }
-  return result;
+}
+
+Widget buildBrandLogo({double size = 110}) {
+  return ClipRRect(
+    borderRadius: BorderRadius.circular(size * 0.24),
+    child: Image.asset(
+      'assets/logo.jpg',
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.white,
+          boxShadow: [
+            BoxShadow(
+              color: kRed.withValues(alpha: 0.35),
+              blurRadius: 24,
+            ),
+          ],
+        ),
+        child: Icon(
+          Icons.play_arrow_rounded,
+          color: Colors.black,
+          size: size * 0.62,
+        ),
+      ),
+    ),
+  );
 }
 
 String formatDuration(Duration d) {
+  final h = d.inHours;
   final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
   final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-  return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+  return h > 0 ? '$h:$m:$s' : '$m:$s';
 }
 
-class TemurTvApp extends StatelessWidget {
-  const TemurTvApp({super.key});
+Future<void> showExitConfirmationDialog(BuildContext context) async {
+  final shouldExit = await showDialog<bool>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.72),
+    builder: (ctx) => Dialog(
+      backgroundColor: const Color(0xFF1A1A1E),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: kRed.withValues(alpha: 0.14),
+              ),
+              child: Center(
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: kRed.withValues(alpha: 0.22),
+                  ),
+                  child: const Icon(
+                    Icons.power_settings_new_rounded,
+                    color: Color(0xFFFF4D57),
+                    size: 26,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Ilovadan\nchiqmoqchimisiz?',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                height: 1.2,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              "Ko'rishni istalgan vaqtda to'xtagan joyingizdan davom ettirasiz.",
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.4,
+                color: Colors.white60,
+              ),
+            ),
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF2B2B31),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      child: const Text(
+                        'Qolish',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: kRed,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: const Text(
+                        'Chiqish',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (shouldExit == true) {
+    SystemNavigator.pop();
+  }
+}
+
+class AppBootstrapScreen extends StatefulWidget {
+  const AppBootstrapScreen({super.key});
+
+  @override
+  State<AppBootstrapScreen> createState() => _AppBootstrapScreenState();
+}
+
+class _AppBootstrapScreenState extends State<AppBootstrapScreen> {
+  @override
+  void initState() {
+    super.initState();
+    _boot();
+  }
+
+  Future<void> _boot() async {
+    final results = await Future.wait([
+      SupabaseApi.fetchMedia(),
+      Future.delayed(const Duration(milliseconds: 1800)),
+    ]);
+    if (!mounted) return;
+    final items = results[0] as List<MediaItem>;
+    final freshPremieres = items
+        .where((e) => e.isFreshPremiere)
+        .take(5)
+        .toList();
+
+    if (freshPremieres.isNotEmpty) {
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder(
+          pageBuilder: (_, __, ___) => IntroStoriesScreen(
+            stories: freshPremieres,
+            allItems: items,
+          ),
+          transitionsBuilder: (_, a, __, child) =>
+              FadeTransition(opacity: a, child: child),
+        ),
+      );
+    } else {
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder(
+          pageBuilder: (_, __, ___) => MainShell(initialItems: items),
+          transitionsBuilder: (_, a, __, child) =>
+              FadeTransition(opacity: a, child: child),
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Temur TV',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF050507),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFFE50914),
-          secondary: Color(0xFFFF7A00),
+    return Scaffold(
+      backgroundColor: kBg,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Center(child: buildBrandLogo(size: 132)),
+            const Positioned(
+              bottom: 110,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.8,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
-      home: const MainShell(),
+    );
+  }
+}
+
+class IntroStoriesScreen extends StatefulWidget {
+  final List<MediaItem> stories;
+  final List<MediaItem> allItems;
+  final int initialIndex;
+  final bool closeOnly;
+
+  const IntroStoriesScreen({
+    super.key,
+    required this.stories,
+    required this.allItems,
+    this.initialIndex = 0,
+    this.closeOnly = false,
+  });
+
+  @override
+  State<IntroStoriesScreen> createState() => _IntroStoriesScreenState();
+}
+
+class _IntroStoriesScreenState extends State<IntroStoriesScreen> {
+  late int _index;
+  double _progress = 0.0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _index = widget.initialIndex.clamp(0, widget.stories.length - 1);
+    _startTimer();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    _progress = 0.0;
+    const tick = Duration(milliseconds: 50);
+    const totalMs = 5000;
+    _timer = Timer.periodic(tick, (t) {
+      if (!mounted) return;
+      setState(() {
+        _progress += tick.inMilliseconds / totalMs;
+        if (_progress >= 1.0) {
+          _next();
+        }
+      });
+    });
+  }
+
+  void _next() {
+    if (_index < widget.stories.length - 1) {
+      setState(() => _index++);
+      _startTimer();
+    } else {
+      _close();
+    }
+  }
+
+  void _prev() {
+    if (_index > 0) {
+      setState(() => _index--);
+      _startTimer();
+    } else {
+      _startTimer();
+    }
+  }
+
+  void _close() {
+    _timer?.cancel();
+    if (!mounted) return;
+    if (widget.closeOnly) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => MainShell(initialItems: widget.allItems),
+        ),
+      );
+    }
+  }
+
+  void _openItem(MediaItem item) {
+    _timer?.cancel();
+    if (widget.closeOnly) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => PlayerScreen(item: item)),
+      );
+    } else {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => MainShell(
+            initialItems: widget.allItems,
+            openOnStart: item,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.stories[_index];
+    final subtitle = item.description.trim().isNotEmpty
+        ? item.description.trim()
+        : 'Yangi premyera — 72 soatlik tavsiya!';
+
+    return Scaffold(
+      backgroundColor: kBg,
+      body: SafeArea(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (details) {
+            final w = MediaQuery.of(context).size.width;
+            if (details.localPosition.dx < w * 0.35) {
+              _prev();
+            } else {
+              _next();
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+            child: Column(
+              children: [
+                Row(
+                  children: List.generate(widget.stories.length, (i) {
+                    final val = i < _index
+                        ? 1.0
+                        : i == _index
+                            ? _progress.clamp(0.0, 1.0)
+                            : 0.0;
+                    return Expanded(
+                      child: Container(
+                        height: 3,
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                        child: FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: val,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
+                    onPressed: _close,
+                  ),
+                ),
+                const Spacer(),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 10,
+                    child: item.posterUrl.isNotEmpty
+                        ? Image.network(
+                            item.posterUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => _fallbackPoster(item.title),
+                          )
+                        : _fallbackPoster(item.title),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Text(
+                  item.title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 15, color: Colors.white70),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kRed,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: () => _openItem(item),
+                    child: const Text(
+                      "Ko'rish",
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const Spacer(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _fallbackPoster(String title) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF2B1014), Color(0xFF121216)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          ),
+        ),
+      ),
     );
   }
 }
 
 class MainShell extends StatefulWidget {
-  const MainShell({super.key});
+  final List<MediaItem> initialItems;
+  final MediaItem? openOnStart;
+
+  const MainShell({
+    super.key,
+    required this.initialItems,
+    this.openOnStart,
+  });
 
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
-  int _tabIndex = 0;
+  int _tab = 0;
   List<MediaItem> _items = [];
-  Map<String, WatchProgress> _progress = {};
-  bool _loading = true;
-  String? _error;
-  bool _showPremiereBanner = true;
+  Map<String, WatchProgress> _progressMap = {};
+  Set<String> _favorites = {};
+  bool _loading = false;
 
   @override
   void initState() {
     super.initState();
-    _loadData();
-  }
-
-  Future<void> _loadProgress() async {
-    final p = await WatchProgressStore.loadAll();
-    if (!mounted) return;
-    setState(() => _progress = p);
-  }
-
-  Future<void> _loadData() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await fetchCatalog();
-      final p = await WatchProgressStore.loadAll();
-      if (!mounted) return;
-      setState(() {
-        _items = list;
-        _progress = p;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
+    _items = widget.initialItems;
+    _loadLocalState();
+    if (_items.isEmpty) _refreshAll();
+    if (widget.openOnStart != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _openPlayer(widget.openOnStart!);
       });
     }
+  }
+
+  Future<void> _loadLocalState() async {
+    final p = await WatchProgressStore.loadAll();
+    final f = await FavoritesStore.loadAll();
+    if (!mounted) return;
+    setState(() {
+      _progressMap = p;
+      _favorites = f;
+    });
+  }
+
+  Future<void> _refreshAll() async {
+    setState(() => _loading = true);
+    final items = await SupabaseApi.fetchMedia();
+    final p = await WatchProgressStore.loadAll();
+    final f = await FavoritesStore.loadAll();
+    if (!mounted) return;
+    setState(() {
+      _items = items;
+      _progressMap = p;
+      _favorites = f;
+      _loading = false;
+    });
+  }
+
+  Future<void> _openPlayer(MediaItem item) async {
+    final saved = _progressMap[item.id];
+    final startPos = (!item.isLive && saved != null && saved.isUnfinished)
+        ? Duration(milliseconds: saved.positionMs)
+        : null;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PlayerScreen(item: item, startPosition: startPos),
+      ),
+    );
+    await _loadLocalState();
   }
 
   Future<void> _openDetails(MediaItem item) async {
-    await Navigator.push(
-      context,
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DetailsScreen(
           item: item,
-          progress: _progress[item.id],
+          isFavorite: _favorites.contains(item.id),
+          onToggleFavorite: () async {
+            await FavoritesStore.toggle(item.id);
+            await _loadLocalState();
+          },
+          onPlay: () => _openPlayer(item),
         ),
       ),
     );
-    await _loadProgress();
-  }
-
-  Future<void> _openPlayer(MediaItem item, {Duration? startPosition}) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PlayerScreen(item: item, startPosition: startPosition),
-      ),
-    );
-    await _loadProgress();
-  }
-
-  List<MediaItem> _unfinishedItems() {
-    final list = _items.where((item) {
-      if (item.isLive) return false;
-      final p = _progress[item.id];
-      return p != null && p.isUnfinished;
-    }).toList();
-    list.sort((a, b) {
-      final ta = _progress[a.id]?.updatedAt ?? 0;
-      final tb = _progress[b.id]?.updatedAt ?? 0;
-      return tb.compareTo(ta);
-    });
-    return list;
+    await _loadLocalState();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF050507),
-      body: Stack(
-        children: [
-          Positioned.fill(child: _buildCurrentTab()),
-          Positioned(
-            left: 14,
-            right: 14,
-            bottom: 14,
-            child: SafeArea(
-              top: false,
-              child: _FloatingBottomNav(
-                currentIndex: _tabIndex,
-                onChanged: (i) => setState(() => _tabIndex = i),
+    final movies = _items.where((e) => !e.isLive).toList();
+    final ownLive = _items.where((e) => e.isLive).toList();
+
+    final pages = [
+      HomeTab(
+        items: movies,
+        progressMap: _progressMap,
+        loading: _loading,
+        onRefresh: _refreshAll,
+        onOpenDetails: _openDetails,
+        onOpenPlayer: _openPlayer,
+        onOpenStory: (idx, list) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => IntroStoriesScreen(
+                stories: list,
+                allItems: _items,
+                initialIndex: idx,
+                closeOnly: true,
               ),
             ),
-          ),
-        ],
+          );
+        },
+        onGoTab: (i) => setState(() => _tab = i),
       ),
-    );
-  }
+      SearchTab(items: _items, onOpenDetails: _openDetails),
+      CollectionsTab(items: movies, onOpenDetails: _openDetails),
+      TvTab(ownChannels: ownLive, onOpenPlayer: _openPlayer),
+      ProfileTab(
+        allItems: _items,
+        favorites: _favorites,
+        progressMap: _progressMap,
+        onOpenDetails: _openDetails,
+        onClearHistory: () async {
+          await WatchProgressStore.clearAll();
+          await _loadLocalState();
+        },
+      ),
+    ];
 
-  Widget _buildCurrentTab() {
-    if (_tabIndex == 1) {
-      return SearchTab(
-        items: _items,
-        onOpen: (item) => item.isLive ? _openPlayer(item) : _openDetails(item),
-      );
-    }
-    if (_tabIndex == 2) {
-      final collection = _items.where((e) => !e.isLive).toList();
-      return GridTab(
-        title: "To'plam",
-        items: collection,
-        isLiveGrid: false,
-        onRefresh: _loadData,
-        onOpen: _openDetails,
-      );
-    }
-    if (_tabIndex == 3) {
-      final ownTv = _items.where((e) => e.isLive || e.category == 'Jonli TV').toList();
-      return CountryTvTab(
-        ownChannels: ownTv,
-        onPlay: _openPlayer,
-      );
-    }
-    if (_tabIndex == 4) {
-      return ProfileTab(
-        totalItems: _items.length,
-        movieCount: _items.where((e) => e.category == 'Filmlar').length,
-        tvCount: _items.where((e) => e.isLive || e.category == 'Jonli TV').length,
-        onRefresh: _loadData,
-      );
-    }
-    return _buildHomeTab();
-  }
-
-  Widget _buildHomeTab() {
-    if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(color: Color(0xFFE50914)),
-      );
-    }
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_tab != 0) {
+          setState(() => _tab = 0);
+        } else {
+          showExitConfirmationDialog(context);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: kBg,
+        body: Stack(
           children: [
-            const Text(
-              'Katalog yuklanmadi.\nInternet va Supabase sozlamasini tekshiring.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white70),
-            ),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: _loadData,
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
-              child: const Text('Qayta urinish'),
-            ),
-          ],
-        ),
-      );
-    }
-    if (_items.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text("Hozircha film yoki kanal qo'shilmagan."),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: _loadData,
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE50914)),
-              child: const Text('Yangilash'),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final featured = _items.first;
-    final movies = _items.where((e) => e.category == 'Filmlar').toList();
-    final continueItems = _unfinishedItems();
-
-    return SafeArea(
-      bottom: false,
-      child: RefreshIndicator(
-        color: const Color(0xFFE50914),
-        onRefresh: _loadData,
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 110),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: const Icon(
-                      Icons.play_arrow_rounded,
-                      color: Color(0xFF050507),
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'TEMUR.TV',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(
-              height: 108,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                itemCount: _items.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 12),
-                itemBuilder: (context, index) {
-                  final item = _items[index];
-                  return TvFocusable(
-                    borderRadius: 40,
-                    onPressed: () => item.isLive ? _openPlayer(item) : _openDetails(item),
-                    child: SizedBox(
-                      width: 74,
-                      child: Column(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(2.8),
-                            decoration: const BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: LinearGradient(
-                                colors: [Color(0xFFFF8C00), Color(0xFFFF1E56)],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                            ),
-                            child: Container(
-                              padding: const EdgeInsets.all(2),
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF050507),
-                                shape: BoxShape.circle,
-                              ),
-                              child: ClipOval(
-                                child: SizedBox(
-                                  width: 62,
-                                  height: 62,
-                                  child: item.posterUrl.isNotEmpty
-                                      ? Image.network(
-                                          item.posterUrl,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => Container(
-                                            color: const Color(0xFF3A3A3D),
-                                            child: Icon(
-                                              item.isLive ? Icons.live_tv : Icons.movie,
-                                              color: Colors.white54,
-                                            ),
-                                          ),
-                                        )
-                                      : Container(
-                                          color: const Color(0xFF3A3A3D),
-                                          child: Icon(
-                                            item.isLive ? Icons.live_tv : Icons.movie,
-                                            color: Colors.white54,
-                                          ),
-                                        ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            item.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 11.5, color: Colors.white),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 10),
-            TvFocusable(
-              borderRadius: 0,
-              onPressed: () => featured.isLive ? _openPlayer(featured) : _openDetails(featured),
-              child: Column(
-                children: [
-                  SizedBox(
-                    height: 205,
-                    width: double.infinity,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [featured.colorStart, featured.colorEnd],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                          ),
-                        ),
-                        if (featured.posterUrl.isNotEmpty)
-                          Image.network(
-                            featured.posterUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
-                    color: const Color(0xFF18181C),
-                    child: Text(
-                      featured.title,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (continueItems.isNotEmpty) ...[
-              const SizedBox(height: 20),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 14),
-                child: Text(
-                  'Davom eting',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            IndexedStack(index: _tab, children: pages),
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: 14,
+              child: SafeArea(
+                top: false,
+                child: _FloatingBottomBar(
+                  currentIndex: _tab,
+                  onSelect: (i) => setState(() => _tab = i),
                 ),
               ),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 120,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  itemCount: continueItems.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 10),
-                  itemBuilder: (context, index) {
-                    final item = continueItems[index];
-                    final prog = _progress[item.id]!;
-                    final posText = formatDuration(Duration(milliseconds: prog.positionMs));
-                    return SizedBox(
-                      width: 192,
-                      child: TvFocusable(
-                        borderRadius: 10,
-                        onPressed: () => _openPlayer(
-                          item,
-                          startPosition: Duration(milliseconds: prog.positionMs),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Container(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [item.colorStart, item.colorEnd],
-                                  ),
-                                ),
-                              ),
-                              if (item.posterUrl.isNotEmpty)
-                                Image.network(
-                                  item.posterUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                                ),
-                              Container(
-                                decoration: const BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [Color(0x22000000), Color(0xCC000000)],
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                top: 8,
-                                left: 8,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black54,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    posText,
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                top: 8,
-                                right: 8,
-                                child: Container(
-                                  width: 28,
-                                  height: 28,
-                                  decoration: BoxDecoration(
-                                    color: Colors.black54,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: const Icon(Icons.play_arrow, size: 18, color: Colors.white),
-                                ),
-                              ),
-                              Positioned(
-                                left: 8,
-                                right: 8,
-                                bottom: 10,
-                                child: Text(
-                                  item.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                child: Container(
-                                  height: 3,
-                                  color: Colors.white24,
-                                  child: FractionallySizedBox(
-                                    alignment: Alignment.centerLeft,
-                                    widthFactor: prog.ratio,
-                                    child: Container(color: const Color(0xFFE50914)),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-            if (_showPremiereBanner)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 18, 14, 6),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF171214),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0xFF4A191D)),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE50914),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(Icons.local_fire_department, color: Colors.white, size: 28),
-                      ),
-                      const SizedBox(width: 12),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              "Premyerani o'tkazib yubormang",
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              'Bugungi premyera hali efirda',
-                              style: TextStyle(fontSize: 12.5, color: Colors.white60),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, color: Colors.white60),
-                        onPressed: () => setState(() => _showPremiereBanner = false),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(14, 16, 14, 10),
-              child: Text(
-                'Janrlar',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-              ),
             ),
-            SizedBox(
-              height: 76,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                children: [
-                  _GenreCard(
-                    title: 'Filmlar',
-                    color: const Color(0xFF7F1D1D),
-                    onTap: () => setState(() => _tabIndex = 2),
-                  ),
-                  const SizedBox(width: 10),
-                  _GenreCard(
-                    title: 'Seriallar',
-                    color: const Color(0xFF4C1D95),
-                    onTap: () => setState(() => _tabIndex = 2),
-                  ),
-                  const SizedBox(width: 10),
-                  _GenreCard(
-                    title: 'Jonli TV',
-                    color: const Color(0xFF1E3A8A),
-                    onTap: () => setState(() => _tabIndex = 3),
-                  ),
-                  const SizedBox(width: 10),
-                  _GenreCard(
-                    title: 'Qidiruv',
-                    color: const Color(0xFF065F46),
-                    onTap: () => setState(() => _tabIndex = 1),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 22, 14, 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Tarjima kinolar',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                  ),
-                  GestureDetector(
-                    onTap: () => setState(() => _tabIndex = 2),
-                    child: const Text(
-                      "Barchasini ko'rish →",
-                      style: TextStyle(fontSize: 13, color: Colors.white60),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (movies.isNotEmpty)
-              SizedBox(
-                height: 185,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  itemCount: movies.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 10),
-                  itemBuilder: (context, index) {
-                    final item = movies[index];
-                    return SizedBox(
-                      width: 130,
-                      child: TvFocusable(
-                        borderRadius: 12,
-                        onPressed: () => _openDetails(item),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Container(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [item.colorStart, item.colorEnd],
-                                  ),
-                                ),
-                              ),
-                              if (item.posterUrl.isNotEmpty)
-                                Image.network(
-                                  item.posterUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                                ),
-                              Container(
-                                decoration: const BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [Color(0x11000000), Color(0xCC000000)],
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                left: 8,
-                                right: 8,
-                                bottom: 8,
-                                child: Text(
-                                  item.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
           ],
         ),
       ),
@@ -895,361 +968,59 @@ class _MainShellState extends State<MainShell> {
   }
 }
 
-class CountryTvTab extends StatefulWidget {
-  final List<MediaItem> ownChannels;
-  final Future<void> Function(MediaItem item) onPlay;
-
-  const CountryTvTab({
-    super.key,
-    required this.ownChannels,
-    required this.onPlay,
-  });
-
-  @override
-  State<CountryTvTab> createState() => _CountryTvTabState();
-}
-
-class _CountryTvTabState extends State<CountryTvTab> {
-  final Map<String, List<MediaItem>> _cache = {};
-  String _selectedCode = 'uz';
-  String _search = '';
-  bool _loading = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _selectCountry('uz');
-  }
-
-  Future<void> _selectCountry(String code) async {
-    setState(() {
-      _selectedCode = code;
-      _error = null;
-    });
-    if (code == 'own' || _cache.containsKey(code)) {
-      return;
-    }
-    setState(() => _loading = true);
-    try {
-      final list = await fetchCountryChannels(code);
-      if (!mounted) return;
-      setState(() {
-        _cache[code] = list;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final source = _selectedCode == 'own'
-        ? widget.ownChannels
-        : (_cache[_selectedCode] ?? []);
-    final channels = _search.isEmpty
-        ? source
-        : source
-            .where((c) => c.title.toLowerCase().contains(_search.toLowerCase()))
-            .toList();
-
-    return SafeArea(
-      bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-            child: Row(
-              children: [
-                const Text(
-                  'Jonli TV',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(width: 8),
-                if (!_loading && _error == null)
-                  Text(
-                    '(${channels.length})',
-                    style: const TextStyle(color: Colors.white54, fontSize: 15),
-                  ),
-              ],
-            ),
-          ),
-          SizedBox(
-            height: 44,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              itemCount: tvCountries.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, i) {
-                final c = tvCountries[i];
-                final selected = _selectedCode == c.code;
-                return TvFocusable(
-                  borderRadius: 22,
-                  onPressed: () => _selectCountry(c.code),
-                  child: Container(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: selected ? const Color(0xFFE50914) : const Color(0xFF1A1B22),
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: Text(
-                      '${c.flag} ${c.name}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : Colors.white70,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-            child: TextField(
-              onChanged: (v) => setState(() => _search = v),
-              decoration: InputDecoration(
-                hintText: 'Kanal nomini qidiring...',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                isDense: true,
-                filled: true,
-                fillColor: const Color(0xFF15161C),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(
-                    child: CircularProgressIndicator(color: Color(0xFFE50914)),
-                  )
-                : _error != null
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text(
-                              'Kanallar yuklanmadi. Internetni tekshiring.',
-                              style: TextStyle(color: Colors.white70),
-                            ),
-                            const SizedBox(height: 10),
-                            ElevatedButton(
-                              onPressed: () {
-                                _cache.remove(_selectedCode);
-                                _selectCountry(_selectedCode);
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFE50914),
-                              ),
-                              child: const Text('Qayta urinish'),
-                            ),
-                          ],
-                        ),
-                      )
-                    : channels.isEmpty
-                        ? const Center(
-                            child: Text(
-                              'Bu davlatda kanal topilmadi',
-                              style: TextStyle(color: Colors.white54),
-                            ),
-                          )
-                        : GridView.builder(
-                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 110),
-                            itemCount: channels.length,
-                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount:
-                                  MediaQuery.of(context).size.width > 650 ? 4 : 2,
-                              crossAxisSpacing: 10,
-                              mainAxisSpacing: 10,
-                              childAspectRatio: 1.4,
-                            ),
-                            itemBuilder: (context, i) {
-                              final item = channels[i];
-                              return TvFocusable(
-                                borderRadius: 12,
-                                onPressed: () => widget.onPlay(item),
-                                child: Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF14151B),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: Colors.white12),
-                                  ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Center(
-                                          child: item.posterUrl.isNotEmpty
-                                              ? Image.network(
-                                                  item.posterUrl,
-                                                  fit: BoxFit.contain,
-                                                  errorBuilder: (_, __, ___) => const Icon(
-                                                    Icons.live_tv,
-                                                    color: Colors.white54,
-                                                    size: 32,
-                                                  ),
-                                                )
-                                              : const Icon(
-                                                  Icons.live_tv,
-                                                  color: Colors.white54,
-                                                  size: 32,
-                                                ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        children: [
-                                          Container(
-                                            width: 6,
-                                            height: 6,
-                                            decoration: const BoxDecoration(
-                                              color: Color(0xFFE50914),
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Expanded(
-                                            child: Text(
-                                              item.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GenreCard extends StatelessWidget {
-  final String title;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _GenreCard({
-    required this.title,
-    required this.color,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return TvFocusable(
-      borderRadius: 14,
-      onPressed: onTap,
-      child: Container(
-        width: 128,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
-          gradient: LinearGradient(
-            colors: [color, const Color(0xFF141418)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          border: Border.all(color: Colors.white12),
-        ),
-        child: Text(
-          title,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-        ),
-      ),
-    );
-  }
-}
-
-class _FloatingBottomNav extends StatelessWidget {
+class _FloatingBottomBar extends StatelessWidget {
   final int currentIndex;
-  final ValueChanged<int> onChanged;
+  final ValueChanged<int> onSelect;
 
-  const _FloatingBottomNav({
+  const _FloatingBottomBar({
     required this.currentIndex,
-    required this.onChanged,
+    required this.onSelect,
   });
 
   @override
   Widget build(BuildContext context) {
-    final items = const [
+    const items = [
       (Icons.home_outlined, Icons.home_rounded, 'Asosiy'),
-      (Icons.search, Icons.search, 'Qidiruv'),
-      (Icons.layers_outlined, Icons.layers, "To'plam"),
-      (Icons.tv_outlined, Icons.tv, 'TV'),
-      (Icons.person_outline, Icons.person, 'Profil'),
+      (Icons.search_rounded, Icons.search_rounded, 'Qidiruv'),
+      (Icons.layers_outlined, Icons.layers_rounded, "To'plam"),
+      (Icons.tv_outlined, Icons.tv_rounded, 'TV'),
+      (Icons.person_outline_rounded, Icons.person_rounded, 'Profil'),
     ];
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(36),
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
         child: Container(
           height: 68,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
-            color: const Color(0xBB181A20),
+            color: const Color(0xFF141418).withValues(alpha: 0.78),
             borderRadius: BorderRadius.circular(36),
-            border: Border.all(color: Colors.white24),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.16), width: 1),
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: List.generate(items.length, (i) {
-              final active = currentIndex == i;
+              final active = i == currentIndex;
               final entry = items[i];
               return Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onChanged(i),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(30),
+                  onTap: () => onSelect(i),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: active ? Colors.white : Colors.white38,
-                            width: active ? 1.8 : 1.0,
-                          ),
-                          color: active ? const Color(0x28FFFFFF) : Colors.transparent,
-                        ),
-                        child: Icon(
-                          active ? entry.$2 : entry.$1,
-                          size: 19,
-                          color: active ? Colors.white : Colors.white60,
-                        ),
+                      Icon(
+                        active ? entry.$2 : entry.$1,
+                        size: 24,
+                        color: active ? Colors.white : Colors.white54,
                       ),
                       const SizedBox(height: 3),
                       Text(
                         entry.$3,
                         style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: active ? FontWeight.w600 : FontWeight.normal,
-                          color: active ? Colors.white : Colors.white60,
+                          fontSize: 11,
+                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                          color: active ? Colors.white : Colors.white54,
                         ),
                       ),
                     ],
@@ -1264,11 +1035,499 @@ class _FloatingBottomNav extends StatelessWidget {
   }
 }
 
+class HomeTab extends StatefulWidget {
+  final List<MediaItem> items;
+  final Map<String, WatchProgress> progressMap;
+  final bool loading;
+  final Future<void> Function() onRefresh;
+  final void Function(MediaItem) onOpenDetails;
+  final void Function(MediaItem) onOpenPlayer;
+  final void Function(int, List<MediaItem>) onOpenStory;
+  final ValueChanged<int> onGoTab;
+
+  const HomeTab({
+    super.key,
+    required this.items,
+    required this.progressMap,
+    required this.loading,
+    required this.onRefresh,
+    required this.onOpenDetails,
+    required this.onOpenPlayer,
+    required this.onOpenStory,
+    required this.onGoTab,
+  });
+
+  @override
+  State<HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<HomeTab> {
+  bool _showPremiereBanner = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final movies = widget.items;
+    final freshStories = movies.where((e) => e.isFreshPremiere).toList();
+    final storyList = freshStories.isNotEmpty
+        ? freshStories
+        : movies.take(8).toList();
+    final hero = movies.isNotEmpty ? movies.first : null;
+
+    final unfinished = movies.where((m) {
+      final p = widget.progressMap[m.id];
+      return p != null && p.isUnfinished;
+    }).toList()
+      ..sort((a, b) => (widget.progressMap[b.id]?.updatedAtMs ?? 0)
+          .compareTo(widget.progressMap[a.id]?.updatedAtMs ?? 0));
+
+    final genres = movies.map((e) => e.category).toSet().toList();
+
+    return RefreshIndicator(
+      color: kRed,
+      backgroundColor: kCard,
+      onRefresh: widget.onRefresh,
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 105),
+        children: [
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  buildBrandLogo(size: 30),
+                  const SizedBox(width: 10),
+                  const Text(
+                    'TEMUR.TV',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.2,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (storyList.isNotEmpty)
+            SizedBox(
+              height: 106,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                scrollDirection: Axis.horizontal,
+                itemCount: storyList.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, i) {
+                  final item = storyList[i];
+                  return GestureDetector(
+                    onTap: () => widget.onOpenStory(i, storyList),
+                    child: SizedBox(
+                      width: 72,
+                      child: Column(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(2.5),
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                colors: [Color(0xFFFF6B00), Color(0xFFFF1B6B)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: kBg,
+                              ),
+                              child: ClipOval(
+                                child: SizedBox(
+                                  width: 60,
+                                  height: 60,
+                                  child: item.posterUrl.isNotEmpty
+                                      ? Image.network(
+                                          item.posterUrl,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) =>
+                                              Container(color: kCard),
+                                        )
+                                      : Container(
+                                          color: kCard,
+                                          child: const Icon(Icons.movie_rounded,
+                                              color: Colors.white54),
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          if (hero != null) ...[
+            const SizedBox(height: 10),
+            GestureDetector(
+              onTap: () => widget.onOpenDetails(hero),
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: 225,
+                    width: double.infinity,
+                    child: hero.posterUrl.isNotEmpty
+                        ? Image.network(
+                            hero.posterUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Container(color: kCard),
+                          )
+                        : Container(
+                            color: kCard,
+                            child: const Center(
+                              child: Icon(Icons.movie_creation_outlined,
+                                  size: 48, color: Colors.white38),
+                            ),
+                          ),
+                  ),
+                  Container(
+                    width: double.infinity,
+                    color: const Color(0xFF151519),
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                    child: Text(
+                      hero.title,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (unfinished.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 18, 16, 10),
+              child: Text(
+                'Davom eting',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+            ),
+            SizedBox(
+              height: 120,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                scrollDirection: Axis.horizontal,
+                itemCount: unfinished.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, i) {
+                  final item = unfinished[i];
+                  final prog = widget.progressMap[item.id]!;
+                  return GestureDetector(
+                    onTap: () => widget.onOpenPlayer(item),
+                    child: SizedBox(
+                      width: 196,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            item.posterUrl.isNotEmpty
+                                ? Image.network(
+                                    item.posterUrl,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) =>
+                                        Container(color: kCard),
+                                  )
+                                : Container(color: kCard),
+                            Container(
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [Colors.transparent, Colors.black87],
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: 8,
+                              left: 8,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.black54,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  formatDuration(
+                                      Duration(milliseconds: prog.durationMs)),
+                                  style: const TextStyle(
+                                      fontSize: 11, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                            const Positioned(
+                              top: 8,
+                              right: 8,
+                              child: CircleAvatar(
+                                radius: 13,
+                                backgroundColor: Colors.black54,
+                                child: Icon(Icons.play_arrow_rounded,
+                                    size: 16, color: Colors.white),
+                              ),
+                            ),
+                            Positioned(
+                              left: 8,
+                              right: 8,
+                              bottom: 10,
+                              child: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: LinearProgressIndicator(
+                                value: prog.ratio,
+                                minHeight: 3,
+                                backgroundColor: Colors.white24,
+                                color: kRed,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+          if (_showPremiereBanner)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 18, 16, 4),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A0F12),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: kRed.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: kRed,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(Icons.local_fire_department_rounded,
+                        color: Colors.white, size: 28),
+                  ),
+                  const SizedBox(width: 14),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "Premyerani o'tkazib yubor...",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700),
+                        ),
+                        SizedBox(height: 3),
+                        Text(
+                          'Bugungi premyera hali efirda',
+                          style: TextStyle(fontSize: 13, color: Colors.white60),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white54),
+                    onPressed: () =>
+                        setState(() => _showPremiereBanner = false),
+                  ),
+                ],
+              ),
+            ),
+          if (genres.isNotEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 18, 16, 10),
+              child: Text(
+                'Janrlar',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+            ),
+            SizedBox(
+              height: 42,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                scrollDirection: Axis.horizontal,
+                itemCount: genres.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, i) => GestureDetector(
+                  onTap: () => widget.onGoTab(2),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: kCard,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: kBorder),
+                    ),
+                    child: Text(
+                      genres[i],
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Tarjima kinolar',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+                GestureDetector(
+                  onTap: () => widget.onGoTab(2),
+                  child: const Text(
+                    "Barchasini ko'rish →",
+                    style: TextStyle(fontSize: 13, color: Colors.white60),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (movies.isEmpty && !widget.loading)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(
+                child: Text(
+                  "Hozircha kino yo'q. Supabase orqali qo'shing.",
+                  style: TextStyle(color: Colors.white54),
+                ),
+              ),
+            )
+          else
+            SizedBox(
+              height: 205,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                scrollDirection: Axis.horizontal,
+                itemCount: movies.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, i) {
+                  final item = movies[i];
+                  return GestureDetector(
+                    onTap: () => widget.onOpenDetails(item),
+                    child: SizedBox(
+                      width: 126,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  item.posterUrl.isNotEmpty
+                                      ? Image.network(
+                                          item.posterUrl,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) =>
+                                              Container(color: kCard),
+                                        )
+                                      : Container(
+                                          color: kCard,
+                                          child: const Icon(Icons.movie_rounded,
+                                              color: Colors.white38),
+                                        ),
+                                  Positioned(
+                                    top: 6,
+                                    left: 6,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: kRed,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        item.quality,
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class SearchTab extends StatefulWidget {
   final List<MediaItem> items;
-  final ValueChanged<MediaItem> onOpen;
+  final void Function(MediaItem) onOpenDetails;
 
-  const SearchTab({super.key, required this.items, required this.onOpen});
+  const SearchTab({
+    super.key,
+    required this.items,
+    required this.onOpenDetails,
+  });
 
   @override
   State<SearchTab> createState() => _SearchTabState();
@@ -1279,23 +1538,25 @@ class _SearchTabState extends State<SearchTab> {
 
   @override
   Widget build(BuildContext context) {
-    final results = widget.items
-        .where((e) => e.title.toLowerCase().contains(_query.toLowerCase()))
-        .toList();
+    final filtered = widget.items.where((e) {
+      final q = _query.trim().toLowerCase();
+      if (q.isEmpty) return true;
+      return e.title.toLowerCase().contains(q) ||
+          e.category.toLowerCase().contains(q);
+    }).toList();
 
     return SafeArea(
-      bottom: false,
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
             child: TextField(
               onChanged: (v) => setState(() => _query = v),
               decoration: InputDecoration(
-                hintText: 'Film yoki kanal qidiring...',
-                prefixIcon: const Icon(Icons.search),
+                hintText: 'Kino, serial yoki kanal qidiring...',
+                prefixIcon: const Icon(Icons.search_rounded),
                 filled: true,
-                fillColor: const Color(0xFF15161C),
+                fillColor: kCard,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide.none,
@@ -1304,26 +1565,56 @@ class _SearchTabState extends State<SearchTab> {
             ),
           ),
           Expanded(
-            child: results.isEmpty
+            child: filtered.isEmpty
                 ? const Center(
-                    child: Text('Hech narsa topilmadi', style: TextStyle(color: Colors.white54)),
+                    child: Text('Hech narsa topilmadi',
+                        style: TextStyle(color: Colors.white54)),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 110),
-                    itemCount: results.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (context, i) {
-                      final item = results[i];
-                      return ListTile(
-                        tileColor: const Color(0xFF15161C),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        leading: Icon(
-                          item.isLive ? Icons.live_tv : Icons.movie,
-                          color: const Color(0xFFE50914),
+                : GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 0.66,
+                    ),
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) {
+                      final item = filtered[i];
+                      return GestureDetector(
+                        onTap: () => widget.onOpenDetails(item),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: item.posterUrl.isNotEmpty
+                                    ? Image.network(
+                                        item.posterUrl,
+                                        fit: BoxFit.cover,
+                                        width: double.infinity,
+                                        errorBuilder: (_, __, ___) =>
+                                            Container(color: kCard),
+                                      )
+                                    : Container(
+                                        color: kCard,
+                                        child: const Center(
+                                          child: Icon(Icons.movie_rounded,
+                                              color: Colors.white38),
+                                        ),
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ],
                         ),
-                        title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text('${item.category} • ${item.quality}'),
-                        onTap: () => widget.onOpen(item),
                       );
                     },
                   ),
@@ -1334,337 +1625,1041 @@ class _SearchTabState extends State<SearchTab> {
   }
 }
 
-class GridTab extends StatelessWidget {
-  final String title;
+class CollectionsTab extends StatefulWidget {
   final List<MediaItem> items;
-  final bool isLiveGrid;
-  final Future<void> Function() onRefresh;
-  final ValueChanged<MediaItem> onOpen;
+  final void Function(MediaItem) onOpenDetails;
 
-  const GridTab({
+  const CollectionsTab({
     super.key,
-    required this.title,
     required this.items,
-    required this.isLiveGrid,
-    required this.onRefresh,
-    required this.onOpen,
+    required this.onOpenDetails,
   });
 
   @override
+  State<CollectionsTab> createState() => _CollectionsTabState();
+}
+
+class _CollectionsTabState extends State<CollectionsTab> {
+  int _mode = 0; // 0 = To'plam, 1 = Janrlar
+
+  static const List<List<Color>> _gradients = [
+    [Color(0xFF1F1F24), Color(0xFF4A0E14)],
+    [Color(0xFF1E1E22), Color(0xFF4A3D28)],
+    [Color(0xFF1D1D24), Color(0xFF3E3033)],
+    [Color(0xFF17222B), Color(0xFF223C4A)],
+  ];
+
+  @override
   Widget build(BuildContext context) {
+    final grouped = <String, List<MediaItem>>{};
+    for (final item in widget.items) {
+      grouped.putIfAbsent(item.category, () => <MediaItem>[]).add(item);
+    }
+    final entries = grouped.entries.toList();
+    final featuredTitle =
+        entries.isNotEmpty ? entries.first.key : 'Yangi to‘plam';
+    final featuredItems =
+        entries.isNotEmpty ? entries.first.value : widget.items;
+
     return SafeArea(
-      bottom: false,
-      child: RefreshIndicator(
-        color: const Color(0xFFE50914),
-        onRefresh: onRefresh,
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                child: Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-              ),
+      child: Column(
+        children: [
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: const Color(0xFF141418),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: kBorder),
             ),
-            if (items.isEmpty)
-              const SliverFillRemaining(
-                child: Center(
-                  child: Text("Hozircha ma'lumot yo'q", style: TextStyle(color: Colors.white54)),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 110),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: MediaQuery.of(context).size.width > 650 ? 4 : 2,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: isLiveGrid ? 1.5 : 0.78,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (context, i) {
-                      final item = items[i];
-                      return TvFocusable(
-                        borderRadius: 12,
-                        onPressed: () => onOpen(item),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Stack(
-                            fit: StackFit.expand,
+            child: Row(
+              children: [
+                _segBtn("To'plam", 0),
+                _segBtn('Janrlar', 1),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _mode == 0
+                ? ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 105),
+                    children: [
+                      Container(
+                        height: 196,
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(22),
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF262624), Color(0xFF403A2E)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    featuredTitle,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                      foregroundColor: Colors.black,
+                                      shape: const StadiumBorder(),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 18, vertical: 10),
+                                    ),
+                                    onPressed: () {
+                                      if (featuredItems.isNotEmpty) {
+                                        _openCollection(
+                                            featuredTitle, featuredItems);
+                                      }
+                                    },
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text("Ko'rish",
+                                            style: TextStyle(
+                                                fontWeight: FontWeight.w700)),
+                                        SizedBox(width: 4),
+                                        Icon(Icons.chevron_right_rounded,
+                                            size: 18),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            _stackedPosters(featuredItems, 92, 132),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      const Text(
+                        "BARCHA TO'PLAMLAR",
+                        style: TextStyle(
+                          fontSize: 12,
+                          letterSpacing: 1.1,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white54,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ...List.generate(entries.length, (i) {
+                        final entry = entries[i];
+                        final grad = _gradients[i % _gradients.length];
+                        return GestureDetector(
+                          onTap: () => _openCollection(entry.key, entry.value),
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 12),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(18),
+                              gradient: LinearGradient(
+                                colors: grad,
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                              ),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.08),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                _stackedPosters(entry.value, 54, 76),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Text(
+                                    entry.key,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                  ),
+                                  child: const Icon(Icons.chevron_right_rounded,
+                                      color: Colors.white70),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 105),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 12,
+                      childAspectRatio: 1.9,
+                    ),
+                    itemCount: entries.length,
+                    itemBuilder: (_, i) {
+                      final entry = entries[i];
+                      final grad = _gradients[i % _gradients.length];
+                      return GestureDetector(
+                        onTap: () => _openCollection(entry.key, entry.value),
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(16),
+                            gradient: LinearGradient(colors: grad),
+                            border: Border.all(color: kBorder),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Container(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [item.colorStart, item.colorEnd],
-                                  ),
+                              Text(
+                                entry.key,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              if (item.posterUrl.isNotEmpty)
-                                Image.network(
-                                  item.posterUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                                ),
-                              Container(
-                                decoration: const BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [Color(0x11000000), Color(0xCC000000)],
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                left: 8,
-                                right: 8,
-                                bottom: 8,
-                                child: Text(
-                                  item.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                                ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${entry.value.length} ta video',
+                                style: const TextStyle(
+                                    fontSize: 12, color: Colors.white60),
                               ),
                             ],
                           ),
                         ),
                       );
                     },
-                    childCount: items.length,
                   ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _segBtn(String label, int index) {
+    final active = _mode == index;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _mode = index),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFF282830) : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              color: active ? Colors.white : Colors.white60,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stackedPosters(List<MediaItem> list, double w, double h) {
+    final first = list.isNotEmpty ? list[0] : null;
+    final second = list.length > 1 ? list[1] : null;
+    return SizedBox(
+      width: w + 18,
+      height: h,
+      child: Stack(
+        children: [
+          if (second != null)
+            Positioned(
+              left: 16,
+              top: 6,
+              child: _posterBox(second, w * 0.9, h - 12, 0.7),
+            ),
+          if (first != null)
+            Positioned(
+              left: 0,
+              top: 0,
+              child: _posterBox(first, w, h, 1.0),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _posterBox(MediaItem item, double w, double h, double opacity) {
+    return Opacity(
+      opacity: opacity,
+      child: Container(
+        width: w,
+        height: h,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.white, width: 1.4),
+          color: kCard,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(9),
+          child: item.posterUrl.isNotEmpty
+              ? Image.network(
+                  item.posterUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                )
+              : const Icon(Icons.movie_rounded, color: Colors.white38),
+        ),
+      ),
+    );
+  }
+
+  void _openCollection(String title, List<MediaItem> items) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CollectionDetailScreen(
+          title: title,
+          items: items,
+          onOpenDetails: widget.onOpenDetails,
+        ),
+      ),
+    );
+  }
+}
+
+class CollectionDetailScreen extends StatelessWidget {
+  final String title;
+  final List<MediaItem> items;
+  final void Function(MediaItem) onOpenDetails;
+
+  const CollectionDetailScreen({
+    super.key,
+    required this.title,
+    required this.items,
+    required this.onOpenDetails,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: items.isEmpty
+          ? const Center(
+              child: Text("Bu bo'lim hozircha bo'sh",
+                  style: TextStyle(color: Colors.white54)),
+            )
+          : GridView.builder(
+              padding: const EdgeInsets.all(16),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 12,
+                childAspectRatio: 0.66,
+              ),
+              itemCount: items.length,
+              itemBuilder: (_, i) {
+                final item = items[i];
+                return GestureDetector(
+                  onTap: () => onOpenDetails(item),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: item.posterUrl.isNotEmpty
+                              ? Image.network(
+                                  item.posterUrl,
+                                  fit: BoxFit.cover,
+                                  width: double.infinity,
+                                  errorBuilder: (_, __, ___) =>
+                                      Container(color: kCard),
+                                )
+                              : Container(color: kCard),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+class TvTab extends StatefulWidget {
+  final List<MediaItem> ownChannels;
+  final void Function(MediaItem) onOpenPlayer;
+
+  const TvTab({
+    super.key,
+    required this.ownChannels,
+    required this.onOpenPlayer,
+  });
+
+  @override
+  State<TvTab> createState() => _TvTabState();
+}
+
+class _TvTabState extends State<TvTab> {
+  TvCountry _selected = kTvCountries[1]; // O'zbekiston
+  List<MediaItem> _channels = [];
+  bool _loading = false;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load(_selected);
+  }
+
+  Future<void> _load(TvCountry c) async {
+    setState(() {
+      _selected = c;
+      _loading = true;
+    });
+    if (c.code == 'own') {
+      if (!mounted) return;
+      setState(() {
+        _channels = widget.ownChannels;
+        _loading = false;
+      });
+      return;
+    }
+    final list = await IptvLoader.loadCountry(c);
+    if (!mounted) return;
+    setState(() {
+      _channels = list;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _channels.where((e) {
+      final q = _query.trim().toLowerCase();
+      if (q.isEmpty) return true;
+      return e.title.toLowerCase().contains(q);
+    }).toList();
+
+    return SafeArea(
+      child: Column(
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 12, bottom: 8),
+            child: Text(
+              'Jonli TV Kanallar',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            ),
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              scrollDirection: Axis.horizontal,
+              itemCount: kTvCountries.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final c = kTvCountries[i];
+                final active = c.code == _selected.code;
+                return ChoiceChip(
+                  label: Text('${c.flag} ${c.name}'),
+                  selected: active,
+                  selectedColor: kRed,
+                  backgroundColor: kCard,
+                  labelStyle: TextStyle(
+                    color: active ? Colors.white : Colors.white70,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                  onSelected: (_) => _load(c),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: TextField(
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                hintText: '${_selected.name} kanallaridan qidirish...',
+                prefixIcon: const Icon(Icons.search_rounded),
+                filled: true,
+                fillColor: kCard,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
                 ),
               ),
-          ],
-        ),
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator(color: kRed))
+                : filtered.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Kanal topilmadi',
+                          style: TextStyle(color: Colors.white54),
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 105),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, i) {
+                          final ch = filtered[i];
+                          return ListTile(
+                            tileColor: kSurface,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            leading: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: SizedBox(
+                                width: 48,
+                                height: 38,
+                                child: ch.posterUrl.isNotEmpty
+                                    ? Image.network(
+                                        ch.posterUrl,
+                                        fit: BoxFit.contain,
+                                        errorBuilder: (_, __, ___) =>
+                                            const Icon(Icons.live_tv_rounded),
+                                      )
+                                    : const Icon(Icons.live_tv_rounded),
+                              ),
+                            ),
+                            title: Text(
+                              ch.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              '${_selected.name} · LIVE',
+                              style: const TextStyle(
+                                  fontSize: 12, color: Colors.white54),
+                            ),
+                            trailing: const Icon(Icons.play_circle_fill_rounded,
+                                color: kRed, size: 30),
+                            onTap: () => widget.onOpenPlayer(ch),
+                          );
+                        },
+                      ),
+          ),
+        ],
       ),
     );
   }
 }
 
 class ProfileTab extends StatelessWidget {
-  final int totalItems;
-  final int movieCount;
-  final int tvCount;
-  final Future<void> Function() onRefresh;
+  final List<MediaItem> allItems;
+  final Set<String> favorites;
+  final Map<String, WatchProgress> progressMap;
+  final void Function(MediaItem) onOpenDetails;
+  final Future<void> Function() onClearHistory;
 
   const ProfileTab({
     super.key,
-    required this.totalItems,
-    required this.movieCount,
-    required this.tvCount,
-    required this.onRefresh,
+    required this.allItems,
+    required this.favorites,
+    required this.progressMap,
+    required this.onOpenDetails,
+    required this.onClearHistory,
   });
 
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 24, 16, 110),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Profil', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 18),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF15161C),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white12),
-              ),
-              child: Row(
-                children: [
-                  const CircleAvatar(
-                    radius: 26,
-                    backgroundColor: Color(0xFFE50914),
-                    child: Icon(Icons.person, color: Colors.white, size: 28),
-                  ),
-                  const SizedBox(width: 14),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('TEMUR.TV', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                      Text(
-                        'Jami: $totalItems  •  Filmlar: $movieCount  •  TV: $tvCount',
-                        style: const TextStyle(color: Colors.white60, fontSize: 12.5),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: onRefresh,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Katalogni yangilash'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFE50914),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
-            ),
-          ],
+  void _soon(BuildContext context, String title) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(title),
+        content: const Text(
+          "Bu bo'lim keyingi yangilanishda qo'shiladi.",
+          style: TextStyle(color: Colors.white70),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Tushunarli', style: TextStyle(color: kRed)),
+          ),
+        ],
       ),
     );
   }
-}
-
-class DetailsScreen extends StatelessWidget {
-  final MediaItem item;
-  final WatchProgress? progress;
-
-  const DetailsScreen({super.key, required this.item, this.progress});
 
   @override
   Widget build(BuildContext context) {
-    final canResume = progress != null && progress!.isUnfinished;
-    final resumePos = canResume ? Duration(milliseconds: progress!.positionMs) : null;
+    final favItems = allItems.where((e) => favorites.contains(e.id)).toList();
+    final historyItems = allItems
+        .where((e) => progressMap.containsKey(e.id))
+        .toList()
+      ..sort((a, b) => (progressMap[b.id]?.updatedAtMs ?? 0)
+          .compareTo(progressMap[a.id]?.updatedAtMs ?? 0));
 
-    return Scaffold(
-      appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0),
-      body: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                height: 210,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [item.colorStart, item.colorEnd],
-                  ),
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
+    return SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
+        children: [
+          const Center(
+            child: Text(
+              "Profil bo'limi",
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: kSurface,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: kBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    if (item.posterUrl.isNotEmpty)
-                      Image.network(
-                        item.posterUrl,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                      ),
-                    Container(color: Colors.black38),
-                    Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Align(
-                        alignment: Alignment.bottomLeft,
-                        child: Text(
-                          item.title,
-                          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                    Container(
+                      width: 62,
+                      height: 62,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [Color(0xFF4A4A52), Color(0xFF232328)],
                         ),
                       ),
+                      child: const Icon(Icons.person_rounded,
+                          size: 34, color: Colors.white70),
+                    ),
+                    const SizedBox(width: 14),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Mehmon',
+                            style: TextStyle(
+                                fontSize: 19, fontWeight: FontWeight.w800),
+                          ),
+                          SizedBox(height: 3),
+                          Text(
+                            'Temur TV foydalanuvchisi',
+                            style: TextStyle(color: Colors.white54, fontSize: 13),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              '${item.category} • ${item.year} • ${item.quality} • ★ ${item.rating}',
-              style: const TextStyle(color: Colors.white70, fontSize: 14),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              item.description.isEmpty ? "Tavsif qo'shilmagan." : item.description,
-              style: const TextStyle(fontSize: 15, height: 1.5),
-            ),
-            const SizedBox(height: 24),
-            TvFocusable(
-              borderRadius: 12,
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => PlayerScreen(item: item, startPosition: resumePos),
+                const SizedBox(height: 20),
+                const Text(
+                  'BALANS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 1.0,
+                    color: Colors.white54,
+                    fontWeight: FontWeight.w700,
                   ),
-                );
-              },
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE50914),
-                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Icon(Icons.play_arrow, size: 24),
-                    const SizedBox(width: 6),
-                    Text(
-                      canResume
-                          ? 'Davom ettirish (${formatDuration(resumePos!)})'
-                          : 'Tomosha qilish',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    const Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '0',
+                          style: TextStyle(
+                              fontSize: 28, fontWeight: FontWeight.w900),
+                        ),
+                        SizedBox(width: 6),
+                        Padding(
+                          padding: EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            "so'm",
+                            style: TextStyle(color: Colors.white60),
+                          ),
+                        ),
+                      ],
+                    ),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: kRed,
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
+                      ),
+                      onPressed: () => _soon(context, "Balansni to'ldirish"),
+                      icon: const Icon(Icons.add_circle_rounded, size: 18),
+                      label: const Text(
+                        "To'ldirish",
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ],
                 ),
-              ),
+                const Divider(height: 28, color: kBorder),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('ID', style: TextStyle(color: Colors.white54)),
+                    Row(
+                      children: [
+                        const Text(
+                          '100001',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () {
+                            Clipboard.setData(
+                                const ClipboardData(text: '100001'));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('ID nusxalandi'),
+                                duration: Duration(seconds: 1),
+                              ),
+                            );
+                          },
+                          child: const Icon(Icons.copy_rounded,
+                              size: 18, color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 14),
+          _menuGroup([
+            _rowItem(Icons.account_balance_wallet_outlined,
+                "Balansni to'ldirish", () => _soon(context, "Balansni to'ldirish")),
+            _rowItem(Icons.credit_card_outlined, 'Mening kartalarim',
+                () => _soon(context, 'Mening kartalarim')),
+            _rowItem(Icons.shopping_cart_outlined, 'Tarif sotib olish',
+                () => _soon(context, 'Tarif sotib olish')),
+            _rowItem(Icons.shopping_bag_outlined, 'Sotib olinganlar',
+                () => _soon(context, 'Sotib olinganlar')),
+            _rowItem(Icons.calendar_today_outlined, "To'lovlar tarixi",
+                () => _soon(context, "To'lovlar tarixi")),
+          ]),
+          const SizedBox(height: 14),
+          _menuGroup([
+            _rowItem(Icons.favorite_border_rounded,
+                'Sevimli (${favItems.length})', () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => CollectionDetailScreen(
+                    title: 'Sevimli',
+                    items: favItems,
+                    onOpenDetails: onOpenDetails,
+                  ),
+                ),
+              );
+            }),
+            _rowItem(Icons.download_outlined, 'Yuklangan film va seriallar',
+                () => _soon(context, 'Yuklangan film va seriallar')),
+            _rowItem(Icons.history_rounded,
+                'Tomosha tarixi (${historyItems.length})', () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => CollectionDetailScreen(
+                    title: 'Tomosha tarixi',
+                    items: historyItems,
+                    onOpenDetails: onOpenDetails,
+                  ),
+                ),
+              );
+            }),
+            _rowItem(Icons.timer_outlined, 'Ijaraga olinganlar',
+                () => _soon(context, 'Ijaraga olinganlar')),
+          ]),
+          const SizedBox(height: 14),
+          _menuGroup([
+            _rowItem(Icons.card_giftcard_outlined, 'Promokod kiritish',
+                () => _soon(context, 'Promokod kiritish')),
+            _rowItem(Icons.local_offer_outlined, 'Aksiyalar',
+                () => _soon(context, 'Aksiyalar')),
+            _rowItem(Icons.casino_outlined, "Omad g'ildiragi",
+                () => _soon(context, "Omad g'ildiragi")),
+            _rowItem(Icons.devices_rounded, 'Faol qurilmalar',
+                () => _soon(context, 'Faol qurilmalar')),
+            _rowItem(Icons.settings_outlined, 'Sozlamalar', () {
+              showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  backgroundColor: kCard,
+                  title: const Text('Sozlamalar'),
+                  content: const Text(
+                    "Tomosha tarixini tozalashni xohlaysizmi?",
+                    style: TextStyle(color: Colors.white70),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('Bekor qilish'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        await onClearHistory();
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      },
+                      child:
+                          const Text('Tozalash', style: TextStyle(color: kRed)),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            _rowItem(Icons.mail_outline_rounded, "Biz bilan bog'lanish",
+                () => _soon(context, "Biz bilan bog'lanish")),
+          ]),
+          const SizedBox(height: 14),
+          Container(
+            decoration: BoxDecoration(
+              color: kSurface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: kBorder),
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.logout_rounded, color: kRed),
+              title: const Text(
+                'Profildan chiqish',
+                style: TextStyle(color: kRed, fontWeight: FontWeight.w700),
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded, color: kRed),
+              onTap: () => showExitConfirmationDialog(context),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: kSurface,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: kBorder),
+            ),
+            child: Column(
+              children: [
+                const Text(
+                  'Bizni ijtimoiy tarmoqlarda kuzating',
+                  style: TextStyle(color: Colors.white54, fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _socialBtn(context, Icons.send_rounded, 'Telegram'),
+                    _socialBtn(context, Icons.camera_alt_outlined, 'Instagram'),
+                    _socialBtn(context, Icons.play_arrow_outlined, 'YouTube'),
+                    _socialBtn(context, Icons.music_note_rounded, 'TikTok'),
+                    _socialBtn(context, Icons.facebook_rounded, 'Facebook'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Center(
+            child: Text(
+              'Ilova versiyasi: 1.0.0',
+              style: TextStyle(color: Colors.white38, fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _menuGroup(List<Widget> children) {
+    return Container(
+      decoration: BoxDecoration(
+        color: kSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: kBorder),
+      ),
+      child: Column(
+        children: List.generate(children.length, (i) {
+          return Column(
+            children: [
+              children[i],
+              if (i < children.length - 1)
+                const Divider(height: 1, indent: 54, color: kBorder),
+            ],
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _rowItem(IconData icon, String title, VoidCallback onTap) {
+    return ListTile(
+      leading: Icon(icon, color: Colors.white, size: 22),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      trailing:
+          const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+      onTap: onTap,
+    );
+  }
+
+  Widget _socialBtn(BuildContext context, IconData icon, String name) {
+    return GestureDetector(
+      onTap: () => _soon(context, name),
+      child: CircleAvatar(
+        radius: 22,
+        backgroundColor: kCard,
+        child: Icon(icon, color: Colors.white70, size: 20),
       ),
     );
   }
 }
 
-class TvFocusable extends StatefulWidget {
-  final Widget child;
-  final VoidCallback onPressed;
-  final double borderRadius;
+class DetailsScreen extends StatefulWidget {
+  final MediaItem item;
+  final bool isFavorite;
+  final Future<void> Function() onToggleFavorite;
+  final VoidCallback onPlay;
 
-  const TvFocusable({
+  const DetailsScreen({
     super.key,
-    required this.child,
-    required this.onPressed,
-    this.borderRadius = 12,
+    required this.item,
+    required this.isFavorite,
+    required this.onToggleFavorite,
+    required this.onPlay,
   });
 
   @override
-  State<TvFocusable> createState() => _TvFocusableState();
+  State<DetailsScreen> createState() => _DetailsScreenState();
 }
 
-class _TvFocusableState extends State<TvFocusable> {
-  bool _focused = false;
+class _DetailsScreenState extends State<DetailsScreen> {
+  late bool _fav;
+
+  @override
+  void initState() {
+    super.initState();
+    _fav = widget.isFavorite;
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      onFocusChange: (val) => setState(() => _focused = val),
-      onKeyEvent: (_, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter)) {
-          widget.onPressed();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        child: AnimatedScale(
-          scale: _focused ? 1.04 : 1.0,
-          duration: const Duration(milliseconds: 140),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(widget.borderRadius),
-              border: Border.all(
-                color: _focused ? Colors.white : Colors.transparent,
-                width: 2.2,
+    final item = widget.item;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(item.title),
+        actions: [
+          IconButton(
+            icon: Icon(
+              _fav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+              color: _fav ? kRed : Colors.white,
+            ),
+            onPressed: () async {
+              await widget.onToggleFavorite();
+              if (!mounted) return;
+              setState(() => _fav = !_fav);
+            },
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: item.posterUrl.isNotEmpty
+                  ? Image.network(
+                      item.posterUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(color: kCard),
+                    )
+                  : Container(
+                      color: kCard,
+                      child: const Center(
+                        child: Icon(Icons.movie_rounded,
+                            size: 54, color: Colors.white38),
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            item.title,
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              Chip(label: Text(item.year)),
+              Chip(label: Text(item.quality)),
+              Chip(label: Text('★ ${item.rating}')),
+              Chip(label: Text(item.category)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (item.description.trim().isNotEmpty)
+            Text(
+              item.description,
+              style: const TextStyle(color: Colors.white70, height: 1.45),
+            ),
+          const SizedBox(height: 22),
+          SizedBox(
+            height: 50,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kRed,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: widget.onPlay,
+              icon: const Icon(Icons.play_arrow_rounded, size: 28),
+              label: const Text(
+                "Ko'rish",
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               ),
             ),
-            child: widget.child,
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1674,7 +2669,11 @@ class PlayerScreen extends StatefulWidget {
   final MediaItem item;
   final Duration? startPosition;
 
-  const PlayerScreen({super.key, required this.item, this.startPosition});
+  const PlayerScreen({
+    super.key,
+    required this.item,
+    this.startPosition,
+  });
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -1682,6 +2681,7 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   VideoPlayerController? _controller;
+  bool _initialized = false;
   bool _error = false;
   bool _showControls = true;
   Timer? _hideTimer;
@@ -1698,249 +2698,231 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _initPlayer();
   }
 
-  void _initPlayer() {
-    setState(() => _error = false);
-    final c = VideoPlayerController.networkUrl(Uri.parse(widget.item.streamUrl));
-    _controller = c;
-    c.addListener(_onPlayerUpdate);
-    c.initialize().then((_) async {
+  Future<void> _initPlayer() async {
+    try {
+      setState(() {
+        _error = false;
+        _initialized = false;
+      });
+      final ctrl = VideoPlayerController.networkUrl(
+        Uri.parse(widget.item.streamUrl.trim()),
+      );
+      _controller = ctrl;
+      await ctrl.initialize();
       if (!mounted) return;
-      final start = widget.startPosition;
-      if (start != null && !widget.item.isLive && start < c.value.duration) {
-        await c.seekTo(start);
+      if (widget.startPosition != null &&
+          widget.startPosition! < ctrl.value.duration) {
+        await ctrl.seekTo(widget.startPosition!);
       }
-      await c.play();
-      _startHideTimer();
+      await ctrl.play();
+      setState(() => _initialized = true);
+      _scheduleHide();
+
       if (!widget.item.isLive) {
         _saveTimer?.cancel();
-        _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _persistProgress());
+        _saveTimer = Timer.periodic(
+          const Duration(seconds: 5),
+          (_) => _persistProgress(),
+        );
       }
-      setState(() {});
-    }).catchError((_) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _error = true);
-    });
+    }
   }
 
   void _persistProgress() {
     final c = _controller;
-    if (widget.item.isLive || c == null || !c.value.isInitialized) return;
-    WatchProgressStore.save(widget.item.id, c.value.position, c.value.duration);
+    if (c == null || !_initialized || widget.item.isLive) return;
+    WatchProgressStore.save(
+      widget.item.id,
+      c.value.position,
+      c.value.duration,
+    );
   }
 
-  void _onPlayerUpdate() {
-    if (mounted) setState(() {});
-  }
-
-  void _startHideTimer() {
+  void _scheduleHide() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted && (_controller?.value.isPlaying ?? false)) {
-        setState(() => _showControls = false);
-      }
+      if (!mounted) return;
+      setState(() => _showControls = false);
     });
   }
 
   void _toggleControls() {
     setState(() => _showControls = !_showControls);
-    if (_showControls) _startHideTimer();
+    if (_showControls) _scheduleHide();
   }
 
-  void _togglePlay() {
+  Future<void> _seekBy(int seconds) async {
     final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
-    if (c.value.isPlaying) {
-      c.pause();
-      _persistProgress();
-      setState(() => _showControls = true);
-    } else {
-      c.play();
-      _startHideTimer();
-      setState(() {});
-    }
-  }
-
-  void _seekRelative(int seconds) {
-    final c = _controller;
-    if (c == null || !c.value.isInitialized || widget.item.isLive) return;
+    if (c == null || !_initialized || widget.item.isLive) return;
     final target = c.value.position + Duration(seconds: seconds);
     final clamped = target < Duration.zero
         ? Duration.zero
         : (target > c.value.duration ? c.value.duration : target);
-    c.seekTo(clamped);
+    await c.seekTo(clamped);
     _persistProgress();
-    setState(() => _showControls = true);
-    _startHideTimer();
+    _scheduleHide();
   }
 
   @override
   void dispose() {
-    _saveTimer?.cancel();
-    _hideTimer?.cancel();
     _persistProgress();
-    _controller?.removeListener(_onPlayerUpdate);
+    _hideTimer?.cancel();
+    _saveTimer?.cancel();
     _controller?.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final c = _controller;
-    final ready = c != null && c.value.isInitialized;
-    final pos = ready ? c.value.position : Duration.zero;
-    final dur = ready ? c.value.duration : Duration.zero;
-
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Focus(
-        autofocus: true,
-        onKeyEvent: (_, event) {
-          if (event is KeyDownEvent) {
-            if (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.mediaPlayPause) {
-              _togglePlay();
-              return KeyEventResult.handled;
-            } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-              _seekRelative(10);
-              return KeyEventResult.handled;
-            } else if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-              _seekRelative(-10);
-              return KeyEventResult.handled;
-            }
-          }
-          return KeyEventResult.ignored;
-        },
-        child: GestureDetector(
-          onTap: _toggleControls,
-          child: Stack(
-            children: [
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleControls,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_error)
               Center(
-                child: _error
-                    ? Column(
-                        mainAxisSize: MainAxisSize.min,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      "Video ochilmadi. Qayta urinib ko'ring.",
+                      style: TextStyle(color: Colors.white70),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: kRed),
+                      onPressed: _initPlayer,
+                      child: const Text('Qayta urinish'),
+                    ),
+                  ],
+                ),
+              )
+            else if (!_initialized || c == null)
+              const Center(child: CircularProgressIndicator(color: kRed))
+            else
+              Center(
+                child: AspectRatio(
+                  aspectRatio: c.value.aspectRatio == 0
+                      ? 16 / 9
+                      : c.value.aspectRatio,
+                  child: VideoPlayer(c),
+                ),
+              ),
+            if (_showControls)
+              Container(
+                color: Colors.black.withValues(alpha: 0.45),
+                child: SafeArea(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
                         children: [
-                          const Text(
-                            'Video ochilmadi. Internetni tekshiring.',
-                            style: TextStyle(color: Colors.white70, fontSize: 16),
+                          IconButton(
+                            icon: const Icon(Icons.arrow_back_rounded,
+                                color: Colors.white),
+                            onPressed: () => Navigator.of(context).pop(),
                           ),
-                          const SizedBox(height: 12),
-                          ElevatedButton(
-                            onPressed: _initPlayer,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFE50914),
+                          Expanded(
+                            child: Text(
+                              widget.item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.w700),
                             ),
-                            child: const Text('Qayta urinish'),
                           ),
                         ],
-                      )
-                    : ready
-                        ? AspectRatio(
-                            aspectRatio: c.value.aspectRatio,
-                            child: VideoPlayer(c),
-                          )
-                        : const CircularProgressIndicator(color: Color(0xFFE50914)),
-              ),
-              if (_showControls) ...[
-                Positioned.fill(child: Container(color: Colors.black38)),
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  right: 12,
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
-                        onPressed: () {
-                          _persistProgress();
-                          Navigator.pop(context);
-                        },
                       ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          widget.item.title,
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                      if (_initialized && c != null)
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (!widget.item.isLive)
+                              IconButton(
+                                iconSize: 38,
+                                color: Colors.white,
+                                icon: const Icon(Icons.replay_10_rounded),
+                                onPressed: () => _seekBy(-10),
+                              ),
+                            const SizedBox(width: 24),
+                            IconButton(
+                              iconSize: 58,
+                              color: Colors.white,
+                              icon: Icon(
+                                c.value.isPlaying
+                                    ? Icons.pause_circle_filled_rounded
+                                    : Icons.play_circle_filled_rounded,
+                              ),
+                              onPressed: () {
+                                if (c.value.isPlaying) {
+                                  c.pause();
+                                  _persistProgress();
+                                } else {
+                                  c.play();
+                                }
+                                setState(() {});
+                                _scheduleHide();
+                              },
+                            ),
+                            const SizedBox(width: 24),
+                            if (!widget.item.isLive)
+                              IconButton(
+                                iconSize: 38,
+                                color: Colors.white,
+                                icon: const Icon(Icons.forward_10_rounded),
+                                onPressed: () => _seekBy(10),
+                              ),
+                          ],
                         ),
-                      ),
-                      if (widget.item.isLive)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE50914),
-                            borderRadius: BorderRadius.circular(5),
+                      if (_initialized && c != null && !widget.item.isLive)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          child: ValueListenableBuilder<VideoPlayerValue>(
+                            valueListenable: c,
+                            builder: (_, val, __) {
+                              return Column(
+                                children: [
+                                  VideoProgressIndicator(
+                                    c,
+                                    allowScrubbing: true,
+                                    colors: const VideoProgressColors(
+                                      playedColor: kRed,
+                                      bufferedColor: Colors.white38,
+                                      backgroundColor: Colors.white24,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(formatDuration(val.position),
+                                          style: const TextStyle(fontSize: 12)),
+                                      Text(formatDuration(val.duration),
+                                          style: const TextStyle(fontSize: 12)),
+                                    ],
+                                  ),
+                                ],
+                              );
+                            },
                           ),
-                          child: const Text('JONLI', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                        ),
+                        )
+                      else
+                        const SizedBox(height: 24),
                     ],
                   ),
                 ),
-                if (ready)
-                  Center(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!widget.item.isLive)
-                          IconButton(
-                            iconSize: 38,
-                            color: Colors.white,
-                            icon: const Icon(Icons.replay_10),
-                            onPressed: () => _seekRelative(-10),
-                          ),
-                        const SizedBox(width: 24),
-                        IconButton(
-                          iconSize: 60,
-                          color: Colors.white,
-                          icon: Icon(
-                            c.value.isPlaying ? Icons.pause_circle : Icons.play_circle,
-                          ),
-                          onPressed: _togglePlay,
-                        ),
-                        const SizedBox(width: 24),
-                        if (!widget.item.isLive)
-                          IconButton(
-                            iconSize: 38,
-                            color: Colors.white,
-                            icon: const Icon(Icons.forward_10),
-                            onPressed: () => _seekRelative(10),
-                          ),
-                      ],
-                    ),
-                  ),
-                if (ready && !widget.item.isLive && dur.inSeconds > 0)
-                  Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: 14,
-                    child: Row(
-                      children: [
-                        Text(formatDuration(pos), style: const TextStyle(fontSize: 12)),
-                        Expanded(
-                          child: Slider(
-                            activeColor: const Color(0xFFE50914),
-                            inactiveColor: Colors.white30,
-                            value: pos.inSeconds.clamp(0, dur.inSeconds).toDouble(),
-                            max: dur.inSeconds.toDouble(),
-                            onChanged: (v) {
-                              c.seekTo(Duration(seconds: v.toInt()));
-                              _persistProgress();
-                              _startHideTimer();
-                            },
-                          ),
-                        ),
-                        Text(formatDuration(dur), style: const TextStyle(fontSize: 12)),
-                      ],
-                    ),
-                  ),
-              ],
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );
