@@ -134,7 +134,7 @@ class WatchProgress {
 class WatchProgressStore {
   static const String _key = 'watch_progress_v1';
 
-  static Future> loadAll() async {
+    static Future> loadAll() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key);
     if (raw == null || raw.isEmpty) return {};
