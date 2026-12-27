@@ -153,8 +153,13 @@ class AdminApi {
     return {};
   }
 
-  static Future saveMedia(AdminSession s, Map body, {dynamic id}) async {
-    final headers = Map.from(s.headers).cast() as dynamic;
+    static Future saveMedia(AdminSession s, Map body, {dynamic id}) async {
+    final headers = {
+      'apikey': kSupabaseKey,
+      'Authorization': 'Bearer ${s.token}',
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    };
     if (id == null) {
       final res = await http.post(
         Uri.parse('$kSupabaseUrl/rest/v1/media_items'),
@@ -173,7 +178,12 @@ class AdminApi {
   }
 
   static Future deleteMedia(AdminSession s, dynamic id) async {
-    final headers = Map.from(s.headers).cast() as dynamic;
+    final headers = {
+      'apikey': kSupabaseKey,
+      'Authorization': 'Bearer ${s.token}',
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    };
     final res = await http.delete(
       Uri.parse('$kSupabaseUrl/rest/v1/media_items?id=eq.$id'),
       headers: headers,
@@ -182,7 +192,12 @@ class AdminApi {
   }
 
   static Future saveConfig(AdminSession s, Map body) async {
-    final headers = Map.from(s.headers).cast() as dynamic;
+    final headers = {
+      'apikey': kSupabaseKey,
+      'Authorization': 'Bearer ${s.token}',
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    };
     final res = await http.patch(
       Uri.parse('$kSupabaseUrl/rest/v1/app_config?id=eq.1'),
       headers: headers,
@@ -190,7 +205,6 @@ class AdminApi {
     );
     if (res.statusCode >= 300) throw Exception('Saqlanmadi: ${res.body}');
   }
-}
 
 class AdminPanelScreen extends StatefulWidget {
   const AdminPanelScreen({super.key});
