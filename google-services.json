@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "267152838852",
+    "project_id": "temur-tv",
+    "storage_bucket": "temur-tv.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:267152838852:android:79fdc6bba0dad2039d3991",
+        "android_client_info": {
+          "package_name": "com.temurtv.temur_tv"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDWvPc80k0zYnR8VdTGYy1gFtRwtAjp4b4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
