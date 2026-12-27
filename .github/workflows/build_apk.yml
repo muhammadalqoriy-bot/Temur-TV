@@ -126,18 +126,25 @@ jobs:
 
           "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED" "$ALIGNED"
 
-          if [ -n "$KEYSTORE_BASE64" ]; then
+                    if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > release.jks
+            KS_PASS=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')
+            K_PASS=$(printf '%s' "$KEY_PASSWORD" | tr -d '\r\n')
+            K_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')
+            echo "Fayl hajmi: $(wc -c < release.jks) bayt"
+            echo "KS_PASS uzunligi: ${#KS_PASS}, K_PASS uzunligi: ${#K_PASS}, ALIAS: $K_ALIAS"
             "$BUILD_TOOLS/apksigner" sign \
               --ks release.jks \
-              --ks-key-alias "$KEY_ALIAS" \
-              --ks-pass "pass:$KEYSTORE_PASSWORD" \
-              --key-pass "pass:$KEY_PASSWORD" \
+              --ks-key-alias "$K_ALIAS" \
+              --ks-pass "pass:$KS_PASS" \
+              --key-pass "pass:$K_PASS" \
               --v1-signing-enabled true \
               --v2-signing-enabled true \
               --v3-signing-enabled true \
               --out "$FINAL_APK" \
               "$ALIGNED"
+            rm -f release.jks
+          else
             rm -f release.jks
           else
             echo "::error::KEYSTORE_BASE64 secret topilmadi!"
