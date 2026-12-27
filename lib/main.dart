@@ -21,7 +21,6 @@ const Color kCard = Color(0xFF1C1C21);
 const Color kRed = Color(0xFFE50914);
 const Color kBorder = Color(0xFF26262C);
 
-void main()  {
 @pragma('vm:entry-point')
 Future _firebaseBgHandler(RemoteMessage message) async {}
 
