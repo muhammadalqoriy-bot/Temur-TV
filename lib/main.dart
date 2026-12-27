@@ -85,7 +85,7 @@ class MediaItem {
     this.createdAt,
   });
 
-  factory MediaItem.fromJson(Map<String, dynamic> j) {
+  factory MediaItem.fromJson(Map j) {
     return MediaItem(
       id: (j['id'] ?? '').toString(),
       title: (j['title'] ?? 'Nomsiz').toString(),
@@ -123,17 +123,18 @@ class WatchProgress {
     required this.updatedAtMs,
   });
 
-  double get ratio => durationMs <= 0 ? 0.0 : (positionMs / durationMs).clamp(0.0, 1.0);
+  double get ratio =>
+      durationMs <= 0 ? 0.0 : (positionMs / durationMs).clamp(0.0, 1.0);
 
   bool get isUnfinished => durationMs > 0 && positionMs >= 5000 && ratio < 0.92;
 
-  Map<String, dynamic> toJson() => {
+  Map toJson() => {
         'positionMs': positionMs,
         'durationMs': durationMs,
         'updatedAtMs': updatedAtMs,
       };
 
-  factory WatchProgress.fromJson(String id, Map<String, dynamic> j) {
+  factory WatchProgress.fromJson(String id, Map j) {
     return WatchProgress(
       itemId: id,
       positionMs: (j['positionMs'] as num?)?.toInt() ?? 0,
@@ -146,28 +147,30 @@ class WatchProgress {
 class WatchProgressStore {
   static const String _key = 'watch_progress_v1';
 
-    static Future loadAll() async {
+  static Future loadAll() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_key);
-      if (raw == null || raw.isEmpty) return {};
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      if (raw == null || raw.isEmpty) return <String, WatchProgress>{};
+      final decoded = jsonDecode(raw);
       final map = <String, WatchProgress>{};
-      decoded.forEach((k, v) {
-        if (v is Map<String, dynamic>) {
-          map[k] = WatchProgress.fromJson(k, v);
-        }
-      });
+      if (decoded is Map) {
+        decoded.forEach((k, v) {
+          if (v is Map) {
+            map[k.toString()] = WatchProgress.fromJson(k.toString(), v);
+          }
+        });
+      }
       return map;
     } catch (_) {
-      return {};
+      return <String, WatchProgress>{};
     }
   }
 
-  static Future<void> save(String itemId, Duration pos, Duration dur) async {
+  static Future save(String itemId, Duration pos, Duration dur) async {
     if (dur.inMilliseconds <= 0) return;
     try {
-      final all = await loadAll();
+      final all = (await loadAll()) as Map;
       final posMs = pos.inMilliseconds.clamp(0, dur.inMilliseconds);
       all[itemId] = WatchProgress(
         itemId: itemId,
@@ -175,14 +178,14 @@ class WatchProgressStore {
         durationMs: dur.inMilliseconds,
         updatedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
-      final encoded = <String, dynamic>{};
-      all.forEach((k, v) => encoded[k] = v.toJson());
+      final encoded = {};
+      all.forEach((k, v) => encoded[k.toString()] = (v as WatchProgress).toJson());
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_key, jsonEncode(encoded));
     } catch (_) {}
   }
 
-  static Future<void> clearAll() async {
+  static Future clearAll() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key);
   }
@@ -220,7 +223,8 @@ class FavoritesStore {
 class SupabaseApi {
   static Future<List<MediaItem>> fetchMedia() async {
     try {
-      final uri = Uri.parse('$supabaseUrl/rest/v1/media_items?select=*&order=id.desc');
+      final uri =
+          Uri.parse('$supabaseUrl/rest/v1/media_items?select=*&order=id.desc');
       final res = await http.get(
         uri,
         headers: {
@@ -233,13 +237,53 @@ class SupabaseApi {
         if (data is List) {
           return data
               .where((e) => e is Map)
-              .map((e) => MediaItem.fromJson(e as dynamic))
+              .map((e) => MediaItem.fromJson(e as Map))
               .where((e) => e.streamUrl.trim().isNotEmpty)
               .toList();
         }
       }
     } catch (_) {}
     return <MediaItem>[];
+  }
+
+  static Future fetchCollections() async {
+    try {
+      final uri =
+          Uri.parse('$supabaseUrl/rest/v1/collections?select=*&order=id.desc');
+      final res = await http.get(
+        uri,
+        headers: {
+          'apikey': supabasePublishableKey,
+          'Accept': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(res.bodyBytes));
+        if (data is List) return data;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future fetchHiddenChannels() async {
+    try {
+      final uri =
+          Uri.parse('$supabaseUrl/rest/v1/hidden_channels?select=channel_key');
+      final res = await http.get(
+        uri,
+        headers: {
+          'apikey': supabasePublishableKey,
+          'Accept': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(res.bodyBytes));
+        if (data is List) {
+          return data.map((e) => (e['channel_key'] ?? '').toString()).toList();
+        }
+      }
+    } catch (_) {}
+    return [];
   }
 }
 
@@ -276,15 +320,16 @@ const List<TvCountry> kTvCountries = [
 ];
 
 class IptvLoader {
-  static final Map<String, List<MediaItem>> _cache = {};
+  static final Map _cache = {};
 
   static Future<List<MediaItem>> loadCountry(TvCountry country) async {
-    if (_cache.containsKey(country.code)) return _cache[country.code]!;
+    if (_cache.containsKey(country.code)) {
+      return _cache[country.code] as List<MediaItem>;
+    }
     try {
       final url = 'https://iptv-org.github.io/iptv/countries/${country.code}.m3u';
-      final res = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 15));
+      final res =
+          await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) return <MediaItem>[];
       final text = utf8.decode(res.bodyBytes, allowMalformed: true);
       final lines = text.split('\n');
@@ -442,7 +487,8 @@ Future<void> showExitConfirmationDialog(BuildContext context) async {
                       onPressed: () => Navigator.of(ctx).pop(false),
                       child: const Text(
                         'Qolish',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700),
                       ),
                     ),
                   ),
@@ -463,7 +509,8 @@ Future<void> showExitConfirmationDialog(BuildContext context) async {
                       onPressed: () => Navigator.of(ctx).pop(true),
                       child: const Text(
                         'Chiqish',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700),
                       ),
                     ),
                   ),
@@ -494,17 +541,14 @@ class _AppBootstrapScreenState extends State<AppBootstrapScreen> {
     _boot();
   }
 
-  Future<void> _boot() async {
+  Future _boot() async {
     final results = await Future.wait([
       SupabaseApi.fetchMedia(),
       Future.delayed(const Duration(milliseconds: 1800)),
     ]);
     if (!mounted) return;
     final items = results[0] as List<MediaItem>;
-    final freshPremieres = items
-        .where((e) => e.isFreshPremiere)
-        .take(5)
-        .toList();
+    final freshPremieres = items.where((e) => e.isFreshPremiere).take(5).toList();
 
     if (freshPremieres.isNotEmpty) {
       Navigator.of(context).pushReplacement(
@@ -717,7 +761,8 @@ class _IntroStoriesScreenState extends State<IntroStoriesScreen> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
+                    icon: const Icon(Icons.close_rounded,
+                        color: Colors.white, size: 28),
                     onPressed: _close,
                   ),
                 ),
@@ -730,7 +775,8 @@ class _IntroStoriesScreenState extends State<IntroStoriesScreen> {
                         ? Image.network(
                             item.posterUrl,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => _fallbackPoster(item.title),
+                            errorBuilder: (_, __, ___) =>
+                                _fallbackPoster(item.title),
                           )
                         : _fallbackPoster(item.title),
                   ),
@@ -769,7 +815,8 @@ class _IntroStoriesScreenState extends State<IntroStoriesScreen> {
                     onPressed: () => _openItem(item),
                     child: const Text(
                       "Ko'rish",
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ),
@@ -831,7 +878,8 @@ class _MainShellState extends State<MainShell> {
     super.initState();
     _items = widget.initialItems;
     _loadLocalState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => checkForAppUpdate(context));
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => checkForAppUpdate(context));
     if (_items.isEmpty) _refreshAll();
     if (widget.openOnStart != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -840,17 +888,17 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
-  Future<void> _loadLocalState() async {
+  Future _loadLocalState() async {
     final p = await WatchProgressStore.loadAll();
     final f = await FavoritesStore.loadAll();
     if (!mounted) return;
     setState(() {
-      _progressMap = p;
+      _progressMap = p as Map<String, WatchProgress>;
       _favorites = f;
     });
   }
 
-  Future<void> _refreshAll() async {
+  Future _refreshAll() async {
     setState(() => _loading = true);
     final items = await SupabaseApi.fetchMedia();
     final p = await WatchProgressStore.loadAll();
@@ -858,13 +906,13 @@ class _MainShellState extends State<MainShell> {
     if (!mounted) return;
     setState(() {
       _items = items;
-      _progressMap = p;
+      _progressMap = p as Map<String, WatchProgress>;
       _favorites = f;
       _loading = false;
     });
   }
 
-  Future<void> _openPlayer(MediaItem item) async {
+  Future _openPlayer(MediaItem item) async {
     final saved = _progressMap[item.id];
     final startPos = (!item.isLive && saved != null && saved.isUnfinished)
         ? Duration(milliseconds: saved.positionMs)
@@ -877,7 +925,7 @@ class _MainShellState extends State<MainShell> {
     await _loadLocalState();
   }
 
-  Future<void> _openDetails(MediaItem item) async {
+  Future _openDetails(MediaItem item) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DetailsScreen(
@@ -998,7 +1046,8 @@ class _FloatingBottomBar extends StatelessWidget {
           decoration: BoxDecoration(
             color: const Color(0xFF141418).withValues(alpha: 0.78),
             borderRadius: BorderRadius.circular(36),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.16), width: 1),
+            border: Border.all(
+                color: Colors.white.withValues(alpha: 0.16), width: 1),
           ),
           child: Row(
             children: List.generate(items.length, (i) {
@@ -1021,7 +1070,8 @@ class _FloatingBottomBar extends StatelessWidget {
                         entry.$3,
                         style: TextStyle(
                           fontSize: 11,
-                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w500,
                           color: active ? Colors.white : Colors.white54,
                         ),
                       ),
@@ -1070,9 +1120,8 @@ class _HomeTabState extends State<HomeTab> {
   Widget build(BuildContext context) {
     final movies = widget.items;
     final freshStories = movies.where((e) => e.isFreshPremiere).toList();
-    final storyList = freshStories.isNotEmpty
-        ? freshStories
-        : movies.take(8).toList();
+    final storyList =
+        freshStories.isNotEmpty ? freshStories : movies.take(8).toList();
     final hero = movies.isNotEmpty ? movies.first : null;
 
     final unfinished = movies.where((m) {
@@ -1196,7 +1245,8 @@ class _HomeTabState extends State<HomeTab> {
                         ? Image.network(
                             hero.posterUrl,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(color: kCard),
+                            errorBuilder: (_, __, ___) =>
+                                Container(color: kCard),
                           )
                         : Container(
                             color: kCard,
@@ -1209,7 +1259,8 @@ class _HomeTabState extends State<HomeTab> {
                   Container(
                     width: double.infinity,
                     color: const Color(0xFF151519),
-                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 12, horizontal: 16),
                     child: Text(
                       hero.title,
                       textAlign: TextAlign.center,
@@ -1574,7 +1625,8 @@ class _SearchTabState extends State<SearchTab> {
                   )
                 : GridView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 6, 16, 100),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 3,
                       mainAxisSpacing: 12,
                       crossAxisSpacing: 10,
@@ -1643,8 +1695,9 @@ class CollectionsTab extends StatefulWidget {
 
 class _CollectionsTabState extends State<CollectionsTab> {
   int _mode = 0; // 0 = To'plam, 1 = Janrlar
+  List _customCollections = [];
 
-  static const List<List<Color>> _gradients = [
+  static const List _gradients = [
     [Color(0xFF1F1F24), Color(0xFF4A0E14)],
     [Color(0xFF1E1E22), Color(0xFF4A3D28)],
     [Color(0xFF1D1D24), Color(0xFF3E3033)],
@@ -1652,16 +1705,75 @@ class _CollectionsTabState extends State<CollectionsTab> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _loadCollections();
+  }
+
+  Future _loadCollections() async {
+    final cols = await SupabaseApi.fetchCollections();
+    if (!mounted) return;
+    setState(() => _customCollections = cols);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final grouped = <String, List<MediaItem>>{};
+    final byId = {};
+    final grouped = {};
     for (final item in widget.items) {
-      grouped.putIfAbsent(item.category, () => <MediaItem>[]).add(item);
+      byId[item.id] = item;
+      if (!grouped.containsKey(item.category)) {
+        grouped[item.category] = [];
+      }
+      (grouped[item.category] as List).add(item);
     }
-    final entries = grouped.entries.toList();
-    final featuredTitle =
-        entries.isNotEmpty ? entries.first.key : 'Yangi to‘plam';
-    final featuredItems =
-        entries.isNotEmpty ? entries.first.value : widget.items;
+
+    final collectionCards = [];
+    for (final raw in _customCollections) {
+      if (raw is! Map) continue;
+      final title = (raw['title'] ?? '').toString().trim();
+      if (title.isEmpty) continue;
+      final rawIds = raw['movie_ids'];
+      final matched = [];
+      if (rawIds is List) {
+        for (final id in rawIds) {
+          final m = byId[id.toString()];
+          if (m != null) matched.add(m);
+        }
+      }
+      collectionCards.add({
+        'title': title,
+        'items': matched,
+        'featured': raw['is_featured'] == true,
+      });
+    }
+
+    if (collectionCards.isEmpty) {
+      grouped.forEach((k, v) {
+        collectionCards.add({
+          'title': k.toString(),
+          'items': v as List,
+          'featured': false,
+        });
+      });
+    }
+
+    Map featuredCard = {
+      'title': "Yangi to'plam",
+      'items': widget.items,
+      'featured': false,
+    };
+    if (collectionCards.isNotEmpty) {
+      final f = collectionCards.firstWhere(
+        (e) => e['featured'] == true,
+        orElse: () => collectionCards.first,
+      );
+      featuredCard = f as Map;
+    }
+    final featuredTitle = (featuredCard['title'] ?? '').toString();
+    final featuredItems = (featuredCard['items'] as List?) ?? [];
+
+    final genreKeys = grouped.keys.toList();
 
     return SafeArea(
       child: Column(
@@ -1683,152 +1795,166 @@ class _CollectionsTabState extends State<CollectionsTab> {
           ),
           Expanded(
             child: _mode == 0
-                ? ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 105),
-                    children: [
-                      Container(
-                        height: 196,
-                        padding: const EdgeInsets.all(18),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(22),
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF262624), Color(0xFF403A2E)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                ? RefreshIndicator(
+                    color: kRed,
+                    backgroundColor: kCard,
+                    onRefresh: _loadCollections,
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 105),
+                      children: [
+                        Container(
+                          height: 196,
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(22),
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF262624), Color(0xFF403A2E)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      featuredTitle,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: Colors.white,
+                                        foregroundColor: Colors.black,
+                                        shape: const StadiumBorder(),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 18, vertical: 10),
+                                      ),
+                                      onPressed: () {
+                                        if (featuredItems.isNotEmpty) {
+                                          _openCollection(
+                                              featuredTitle, featuredItems);
+                                        }
+                                      },
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text("Ko'rish",
+                                              style: TextStyle(
+                                                  fontWeight: FontWeight.w700)),
+                                          SizedBox(width: 4),
+                                          Icon(Icons.chevron_right_rounded,
+                                              size: 18),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              _stackedPosters(featuredItems, 92, 132),
+                            ],
                           ),
                         ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                        const SizedBox(height: 22),
+                        const Text(
+                          "BARCHA TO'PLAMLAR",
+                          style: TextStyle(
+                            fontSize: 12,
+                            letterSpacing: 1.1,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white54,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ...List.generate(collectionCards.length, (i) {
+                          final card = collectionCards[i] as Map;
+                          final cTitle = (card['title'] ?? '').toString();
+                          final cItems = (card['items'] as List?) ?? [];
+                          final grad =
+                              _gradients[i % _gradients.length] as List;
+                          return GestureDetector(
+                            onTap: () => _openCollection(cTitle, cItems),
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 12),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(18),
+                                gradient: LinearGradient(
+                                  colors: [grad[0] as Color, grad[1] as Color],
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                ),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                ),
+                              ),
+                              child: Row(
                                 children: [
-                                  Text(
-                                    featuredTitle,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
+                                  _stackedPosters(cItems, 54, 76),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Text(
+                                      cTitle,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
-                                  ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.white,
-                                      foregroundColor: Colors.black,
-                                      shape: const StadiumBorder(),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 18, vertical: 10),
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color:
+                                          Colors.white.withValues(alpha: 0.14),
                                     ),
-                                    onPressed: () {
-                                      if (featuredItems.isNotEmpty) {
-                                        _openCollection(
-                                            featuredTitle, featuredItems);
-                                      }
-                                    },
-                                    child: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text("Ko'rish",
-                                            style: TextStyle(
-                                                fontWeight: FontWeight.w700)),
-                                        SizedBox(width: 4),
-                                        Icon(Icons.chevron_right_rounded,
-                                            size: 18),
-                                      ],
-                                    ),
+                                    child: const Icon(
+                                        Icons.chevron_right_rounded,
+                                        color: Colors.white70),
                                   ),
                                 ],
                               ),
                             ),
-                            _stackedPosters(featuredItems, 92, 132),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-                      const Text(
-                        "BARCHA TO'PLAMLAR",
-                        style: TextStyle(
-                          fontSize: 12,
-                          letterSpacing: 1.1,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white54,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      ...List.generate(entries.length, (i) {
-                        final entry = entries[i];
-                        final grad = _gradients[i % _gradients.length];
-                        return GestureDetector(
-                          onTap: () => _openCollection(entry.key, entry.value),
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 12),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(18),
-                              gradient: LinearGradient(
-                                colors: grad,
-                                begin: Alignment.centerLeft,
-                                end: Alignment.centerRight,
-                              ),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.08),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                _stackedPosters(entry.value, 54, 76),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Text(
-                                    entry.key,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Colors.white.withValues(alpha: 0.14),
-                                  ),
-                                  child: const Icon(Icons.chevron_right_rounded,
-                                      color: Colors.white70),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
-                    ],
+                          );
+                        }),
+                      ],
+                    ),
                   )
                 : GridView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 105),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 2,
                       crossAxisSpacing: 12,
                       mainAxisSpacing: 12,
                       childAspectRatio: 1.9,
                     ),
-                    itemCount: entries.length,
+                    itemCount: genreKeys.length,
                     itemBuilder: (_, i) {
-                      final entry = entries[i];
-                      final grad = _gradients[i % _gradients.length];
+                      final key = genreKeys[i].toString();
+                      final list = (grouped[genreKeys[i]] as List?) ?? [];
+                      final grad = _gradients[i % _gradients.length] as List;
                       return GestureDetector(
-                        onTap: () => _openCollection(entry.key, entry.value),
+                        onTap: () => _openCollection(key, list),
                         child: Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(16),
-                            gradient: LinearGradient(colors: grad),
+                            gradient: LinearGradient(
+                              colors: [grad[0] as Color, grad[1] as Color],
+                            ),
                             border: Border.all(color: kBorder),
                           ),
                           child: Column(
@@ -1836,7 +1962,7 @@ class _CollectionsTabState extends State<CollectionsTab> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Text(
-                                entry.key,
+                                key,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -1846,7 +1972,7 @@ class _CollectionsTabState extends State<CollectionsTab> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '${entry.value.length} ta video',
+                                '${list.length} ta video',
                                 style: const TextStyle(
                                     fontSize: 12, color: Colors.white60),
                               ),
@@ -1887,9 +2013,9 @@ class _CollectionsTabState extends State<CollectionsTab> {
     );
   }
 
-  Widget _stackedPosters(List<MediaItem> list, double w, double h) {
-    final first = list.isNotEmpty ? list[0] : null;
-    final second = list.length > 1 ? list[1] : null;
+  Widget _stackedPosters(List list, double w, double h) {
+    final first = list.isNotEmpty ? list[0] as MediaItem : null;
+    final second = list.length > 1 ? list[1] as MediaItem : null;
     return SizedBox(
       width: w + 18,
       height: h,
@@ -1937,12 +2063,14 @@ class _CollectionsTabState extends State<CollectionsTab> {
     );
   }
 
-  void _openCollection(String title, List<MediaItem> items) {
+  void _openCollection(String title, List items) {
+    final typed =
+        items.where((e) => e is MediaItem).map((e) => e as MediaItem).toList();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => CollectionDetailScreen(
           title: title,
-          items: items,
+          items: typed,
           onOpenDetails: widget.onOpenDetails,
         ),
       ),
@@ -2033,7 +2161,8 @@ class TvTab extends StatefulWidget {
 
 class _TvTabState extends State<TvTab> {
   TvCountry _selected = kTvCountries[1]; // O'zbekiston
-  List<MediaItem> _channels = [];
+  List _channels = [];
+  List _hiddenKeys = [];
   bool _loading = false;
   String _query = '';
 
@@ -2043,7 +2172,7 @@ class _TvTabState extends State<TvTab> {
     _load(_selected);
   }
 
-  Future<void> _load(TvCountry c) async {
+  Future _load(TvCountry c) async {
     setState(() {
       _selected = c;
       _loading = true;
@@ -2056,10 +2185,14 @@ class _TvTabState extends State<TvTab> {
       });
       return;
     }
-    final list = await IptvLoader.loadCountry(c);
+    final res = await Future.wait([
+      IptvLoader.loadCountry(c),
+      SupabaseApi.fetchHiddenChannels(),
+    ]);
     if (!mounted) return;
     setState(() {
-      _channels = list;
+      _channels = res[0] as List;
+      _hiddenKeys = res[1] as List;
       _loading = false;
     });
   }
@@ -2067,9 +2200,14 @@ class _TvTabState extends State<TvTab> {
   @override
   Widget build(BuildContext context) {
     final filtered = _channels.where((e) {
+      final item = e as MediaItem;
+      if (_selected.code != 'own' &&
+          _hiddenKeys.contains('${_selected.code}::${item.title}')) {
+        return false;
+      }
       final q = _query.trim().toLowerCase();
       if (q.isEmpty) return true;
-      return e.title.toLowerCase().contains(q);
+      return item.title.toLowerCase().contains(q);
     }).toList();
 
     return SafeArea(
@@ -2137,7 +2275,7 @@ class _TvTabState extends State<TvTab> {
                         itemCount: filtered.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 8),
                         itemBuilder: (_, i) {
-                          final ch = filtered[i];
+                          final ch = filtered[i] as MediaItem;
                           return ListTile(
                             tileColor: kSurface,
                             shape: RoundedRectangleBorder(
@@ -2162,7 +2300,8 @@ class _TvTabState extends State<TvTab> {
                               ch.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w600),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600),
                             ),
                             subtitle: Text(
                               '${_selected.name} · LIVE',
@@ -2276,7 +2415,8 @@ class ProfileTab extends StatelessWidget {
                           SizedBox(height: 3),
                           Text(
                             'Temur TV foydalanuvchisi',
-                            style: TextStyle(color: Colors.white54, fontSize: 13),
+                            style:
+                                TextStyle(color: Colors.white54, fontSize: 13),
                           ),
                         ],
                       ),
@@ -2368,7 +2508,8 @@ class ProfileTab extends StatelessWidget {
           const SizedBox(height: 14),
           _menuGroup([
             _rowItem(Icons.account_balance_wallet_outlined,
-                "Balansni to'ldirish", () => _soon(context, "Balansni to'ldirish")),
+                "Balansni to'ldirish",
+                () => _soon(context, "Balansni to'ldirish")),
             _rowItem(Icons.credit_card_outlined, 'Mening kartalarim',
                 () => _soon(context, 'Mening kartalarim')),
             _rowItem(Icons.shopping_cart_outlined, 'Tarif sotib olish',
@@ -2495,7 +2636,7 @@ class ProfileTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-        Center(
+          Center(
             child: GestureDetector(
               onLongPress: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const AdminPanelScreen()),
@@ -2509,7 +2650,6 @@ class ProfileTab extends StatelessWidget {
               ),
             ),
           ),
-
         ],
       ),
     );
@@ -2543,8 +2683,7 @@ class ProfileTab extends StatelessWidget {
         title,
         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
-      trailing:
-          const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+      trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
       onTap: onTap,
     );
   }
@@ -2709,7 +2848,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _initPlayer();
   }
 
-  Future<void> _initPlayer() async {
+  Future _initPlayer() async {
     try {
       setState(() {
         _error = false;
@@ -2765,7 +2904,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_showControls) _scheduleHide();
   }
 
-  Future<void> _seekBy(int seconds) async {
+  Future _seekBy(int seconds) async {
     final c = _controller;
     if (c == null || !_initialized || widget.item.isLive) return;
     final target = c.value.position + Duration(seconds: seconds);
@@ -2822,9 +2961,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             else
               Center(
                 child: AspectRatio(
-                  aspectRatio: c.value.aspectRatio == 0
-                      ? 16 / 9
-                      : c.value.aspectRatio,
+                  aspectRatio:
+                      c.value.aspectRatio == 0 ? 16 / 9 : c.value.aspectRatio,
                   child: VideoPlayer(c),
                 ),
               ),
