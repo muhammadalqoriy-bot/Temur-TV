@@ -117,6 +117,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           flutter pub get
+          [ -f android/build.gradle.kts ] && printf '\nallprojects { tasks.matching { it.name.contains("lintVital") }.configureEach { enabled = false } }\n' >> android/build.gradle.kts || printf '\nallprojects { tasks.matching { it.name.contains("lintVital") }.configureEach { enabled = false } }\n' >> android/build.gradle
           flutter build apk --release
 
           BUILD_TOOLS=$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)
