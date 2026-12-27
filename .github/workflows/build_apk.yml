@@ -145,8 +145,6 @@ jobs:
               "$ALIGNED"
             rm -f release.jks
           else
-            rm -f release.jks
-          else
             echo "::error::KEYSTORE_BASE64 secret topilmadi!"
             exit 1
           fi
