@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 
 const String supabaseUrl = 'https://txnopujjrihrxptstolo.supabase.co';
 const String supabasePublishableKey =
@@ -19,8 +21,19 @@ const Color kCard = Color(0xFF1C1C21);
 const Color kRed = Color(0xFFE50914);
 const Color kBorder = Color(0xFF26262C);
 
-void main() {
+void main()  {
+@pragma('vm:entry-point')
+Future _firebaseBgHandler(RemoteMessage message) async {}
+
+Future main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
+    final fcm = FirebaseMessaging.instance;
+    await fcm.requestPermission();
+    await fcm.subscribeToTopic('all_users');
+  } catch (_) {}
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
