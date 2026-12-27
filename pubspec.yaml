@@ -1,5 +1,5 @@
 name: temur_tv
-description: Android TV va telefon uchun streaming ilova
+description: Temur TV streaming app
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -13,10 +13,9 @@ dependencies:
   http: ^1.2.2
   shared_preferences: ^2.3.3
   url_launcher: ^6.3.1
-    image_picker: ^1.1.2
-dev_dependencies:
-  flutter_test:
-    sdk: flutter
+  image_picker: ^1.1.2
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/logo.jpg
